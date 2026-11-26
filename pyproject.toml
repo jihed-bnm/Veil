@@ -1,0 +1,30 @@
+[project]
+name = "veil"
+version = "0.1.0"
+description = "Keep personal data out of LLM prompts and put it back in the answers. GDPR-friendly redaction for OpenAI-compatible APIs."
+readme = "README.md"
+license = "MIT"
+authors = [{ name = "Jihed", email = "you@example.com" }]
+requires-python = ">=3.12"
+dependencies = []
+keywords = ["llm", "pii", "gdpr", "privacy", "redaction", "openai", "proxy"]
+
+[build-system]
+requires = ["uv_build>=0.11.32,<0.12.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.6",
+]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
