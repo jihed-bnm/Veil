@@ -30,6 +30,8 @@ LABEL_MAP = {
     "CREDITCARDNUMBER": "CREDIT_CARD",
     "EMAIL": "EMAIL",
     "IPV4": "IP_ADDRESS",
+    "USERNAME": "USERNAME",
+    "DATEOFBIRTH": "DATE_OF_BIRTH",
 }
 
 # They label "Sarah" and "Martin" separately; veil redacts "Sarah Martin" as one

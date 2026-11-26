@@ -144,8 +144,10 @@ class PhoneDetector(RegexDetector):
     # run is a phone IF the words just before it say so ("Téléphone:", "call", "au").
     _loose = re.compile(r"(?<![\w+])\+?\(?\d[\d\s.()-]{6,22}\d(?![\w])")
     _phone_context = re.compile(
-        r"(?:t[ée]l[ée]phone|telephonenum|phone|\btel\b|\btél|mobile|portable|gsm|fax|"
-        r"whatsapp|call|appel\w*|contact\w*\s+(?:\w+\s+){0,2}(?:au|at|on))\W{0,3}$",
+        r"(?:t[ée]l[ée]phone|telephonenum|phone|\btel\b|\btél[ée]?|mobile|portable|gsm|fax|"
+        r"whatsapp|call|appel\w*|contact\w*\s+(?:\w+\s+){0,2}(?:au|at|on))"
+        # "telephone number 065…", "le numéro de téléphone est 017…"
+        r"(?:\s+(?:number|no\.?|n°|numéro|est|is))?\W{0,3}$",
         re.IGNORECASE,
     )
 
@@ -188,6 +190,74 @@ class IpAddressDetector(RegexDetector):
         return True
 
 
+_MONTHS = (
+    r"(?:jan(?:uary|vier)?|feb(?:ruary)?|f[ée]v(?:rier)?|mar(?:ch|s)?|apr(?:il)?|avr(?:il)?|"
+    r"may|mai|june?|juin|july?|juil(?:let)?|aug(?:ust)?|ao[uû]t|sep(?:t(?:ember)?|tembre)?|"
+    r"oct(?:ober|obre)?|nov(?:ember|embre)?|dec(?:ember)?|d[ée]c(?:embre)?)\.?"
+)
+
+
+class DateOfBirthDetector(RegexDetector):
+    """Dates of birth, but ONLY dates that the text says are birth dates.
+
+    Redacting every date would break answers ("the invoice is due 21/11/2026"),
+    and a date alone rarely identifies anyone. "DOB: 12/03/1990" does.
+    """
+
+    label = "DATE_OF_BIRTH"
+    priority = 35
+    pattern = re.compile(
+        "|".join(
+            [
+                r"\b\d{1,2}[/.-]\d{1,2}[/.-](?:\d{4}|\d{2})\b",  # 28/07/1990, 28.07.90
+                r"\b\d{4}-\d{2}-\d{2}(?:T[\d:.]+Z?)?(?!\d)",  # 1990-07-28[T00:00:00]
+                rf"\b\d{{1,2}}(?:st|nd|rd|th|er)?\s+{_MONTHS}\s+\d{{2,4}}\b",  # 3rd December 1989
+                rf"\b{_MONTHS}\s+\d{{1,2}}(?:st|nd|rd|th)?,?\s+\d{{4}}\b",  # December 3, 1989
+                rf"\b{_MONTHS}\s*/\s*\d{{2,4}}\b",  # July/92
+                rf"\b{_MONTHS}\s+\d{{4}}\b",  # March 1990
+            ]
+        ),
+        re.IGNORECASE,
+    )
+    _birth_context = re.compile(
+        r"birth|\bdob\b|d\.o\.b|\bborn\b|birthday|n[ée](?:e|\(e\))?\s+le|naissance|anniversaire",
+        re.IGNORECASE,
+    )
+
+    def detect(self, text: str) -> list[Span]:
+        return [
+            s
+            for s in super().detect(text)
+            if self._birth_context.search(_before(text, s.start, 35))
+        ]
+
+
+class UsernameDetector(RegexDetector):
+    """@handles, and anything right after 'username:' / 'login' / 'pseudo'."""
+
+    label = "USERNAME"
+    priority = 30
+    _handle = re.compile(r"(?<![\w.@])@[A-Za-z0-9_][A-Za-z0-9_.]{2,29}\b")
+    _after_keyword = re.compile(
+        r"(?:user\s?name|user\s?id|login|pseudo|identifiant|handle|utilisateur)"
+        r"\s*(?:is|est|:|=)?\s*[*'\"]?([\w.-]{3,32})",
+        re.IGNORECASE,
+    )
+
+    def detect(self, text: str) -> list[Span]:
+        spans = [
+            Span(m.start(), m.end(), self.label, m.group(0), 1.0, self.name)
+            for m in self._handle.finditer(text)
+        ]
+        for m in self._after_keyword.finditer(text):
+            value = m.group(1)
+            # Skip plain words ("login page", "username field"): require a digit, _ or .
+            if not re.search(r"[\d_.]", value):
+                continue
+            spans.append(Span(m.start(1), m.end(1), self.label, value, 0.9, self.name))
+        return spans
+
+
 def default_detectors() -> list[RegexDetector]:
     return [
         IbanDetector(),
@@ -195,4 +265,6 @@ def default_detectors() -> list[RegexDetector]:
         EmailDetector(),
         PhoneDetector(),
         IpAddressDetector(),
+        DateOfBirthDetector(),
+        UsernameDetector(),
     ]

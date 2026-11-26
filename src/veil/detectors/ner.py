@@ -21,6 +21,7 @@ DEFAULT_MODEL = "urchade/gliner_multi_pii-v1"  # multilingual, PII-focused (hand
 DEFAULT_LABELS = {
     "person": "PERSON",
     "street address": "ADDRESS",
+    "username": "USERNAME",
 }
 
 
@@ -60,44 +61,14 @@ def chunk_text(text: str, max_chars: int = 800) -> list[tuple[int, str]]:
 
 
 # Words the model sometimes tags as a "person" that never are (found via error analysis).
-_NOT_NAMES = {
-    "je",
-    "tu",
-    "il",
-    "elle",
-    "on",
-    "nous",
-    "vous",
-    "ils",
-    "elles",
-    "moi",
-    "toi",
-    "i",
-    "you",
-    "he",
-    "she",
-    "we",
-    "they",
-    "me",
-    "him",
-    "her",
-    "male",
-    "female",
-    "homme",
-    "femme",
-    "autre",
-    "other",
-    "monsieur",
-    "madame",
-    "mademoiselle",
-    "m",
-    "mme",
-    "mlle",
-    "mr",
-    "mrs",
-    "ms",
-    "dr",
-}
+_NOT_NAMES = set(
+    """
+    je tu il elle on nous vous ils elles moi toi i you he she we they me him her
+    male female homme femme autre other
+    monsieur madame mademoiselle m mme mlle mr mrs ms dr
+    hey hi hello dear bonjour salut coucou cher chère
+    """.split()
+)
 _MAC = re.compile(r"(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}", re.IGNORECASE)
 
 
@@ -108,12 +79,29 @@ def plausible(label: str, value: str) -> bool:
         if any(ch.isdigit() for ch in value) or len(value) < 2:
             return False
         return not all(w.strip(".").casefold() in _NOT_NAMES for w in words)
+    if label == "USERNAME":
+        # one token, and not a plain dictionary-looking word ("admin" is fine to keep visible)
+        if "/" in value:  # "Opera/8.10" is a browser version, not a user
+            return False
+        return len(words) == 1 and len(value) >= 3 and bool(re.search(r"[\d_.]", value))
     if label == "ADDRESS":
         if _MAC.search(value):
             return False
         # a single word with no number ("quartier") isn't an address
         return len(words) > 1 or any(ch.isdigit() for ch in value)
     return True
+
+
+_HANDLE_SHAPE = re.compile(r"[A-Za-z][\w.]*\d[\w.]*|[\w.]*\d[\w.]*[A-Za-z][\w.]*")
+
+
+def relabel(label: str, value: str) -> str:
+    """The model often calls a username like 'valer1967' a 'person' (it does name
+    someone). Names don't contain digits, but usernames do: fix the label instead
+    of throwing the catch away."""
+    if label == "PERSON" and " " not in value and _HANDLE_SHAPE.fullmatch(value):
+        return "USERNAME"
+    return label
 
 
 _EDGE_JUNK = re.compile(r"^[\s,.;:!?\"'()]+|[\s,.;:!?\"'()]+$")
@@ -161,7 +149,10 @@ class GlinerDetector(Detector):
                 raw = text[start:end]
                 lead = len(raw) - len(raw.lstrip(" ,.;:!?\"'()"))
                 value = _EDGE_JUNK.sub("", raw)
-                if not value or not plausible(label, value):
+                if not value:
+                    continue
+                label = relabel(label, value)
+                if not plausible(label, value):
                     continue
                 start += lead
                 spans.append(

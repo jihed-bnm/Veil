@@ -125,3 +125,22 @@ def test_model_nonsense_is_vetoed():
     )
     kept = {s.value for s in GlinerDetector(model=fake).detect(text)}
     assert kept == {"Penthouse 412", "Ortiz-Marshall"}
+
+
+def test_username_label_needs_a_handle_shape():
+    fake = FakeGliner({"wsgqnpedll06819": "username", "admin": "username", "john doe": "username"})
+    kept = {
+        s.value for s in GlinerDetector(model=fake).detect("users wsgqnpedll06819, admin, john doe")
+    }
+    assert kept == {"wsgqnpedll06819"}
+
+
+def test_person_with_digits_becomes_username_not_dropped():
+    fake = FakeGliner({"valer1967": "person", "064771443980367": "person"})
+    spans = GlinerDetector(model=fake).detect("Contact valer1967, patient 064771443980367")
+    assert [(s.label, s.value) for s in spans] == [("USERNAME", "valer1967")]
+
+
+def test_greetings_and_browser_versions_vetoed():
+    fake = FakeGliner({"Hey": "person", "Opera/8.10": "username"})
+    assert GlinerDetector(model=fake).detect("Hey, utilisateur : Opera/8.10 here") == []

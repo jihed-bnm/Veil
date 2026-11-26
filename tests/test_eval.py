@@ -51,7 +51,7 @@ def test_given_and_surname_merge_into_one_person():
     person, dob = ex.spans
     assert (person.label, text[person.start : person.end]) == ("PERSON", "Vanderlei Greppi")
     assert person.in_scope
-    assert (dob.label, dob.in_scope) == ("DATEOFBIRTH", False)
+    assert (dob.label, dob.in_scope) == ("DATE_OF_BIRTH", True)
 
 
 def test_building_number_and_street_merge_into_one_address():

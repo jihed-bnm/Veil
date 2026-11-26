@@ -102,24 +102,39 @@ uv sync --extra ner --extra bench
 uv run python -m veil.eval --dataset ai4privacy --ner --n 500 --lang en,fr
 ```
 
-**Results** (500 EN/FR examples, seed 0, patterns + GLiNER), before and after one round of error analysis:
+**Results** (500 EN/FR examples, seed 0, patterns + GLiNER at threshold 0.5, CPU):
 
-| | Before | After |
-|---|---:|---:|
-| Overall F1 | 0.77 | **0.86** |
-| Leak rate (PII not covered at all) | 21.4% | **12.2%** |
-| Credit card F1 | 0.07 | 0.83 |
-| Email recall | 0.92 | 1.00 |
-| Phone recall | 0.38 | 0.63 |
-| Person precision / recall | 0.75 / 0.94 | 0.81 / 0.92 |
-| Speed (CPU) | | ~110 ms per example |
+| Type | Precision | Recall (95% CI) | F1 | Support |
+|---|---:|---:|---:|---:|
+| ADDRESS | 0.76 | 0.85 (0.75-0.92) | 0.81 | 68 |
+| CREDIT_CARD | 0.86 | 0.80 (0.63-0.90) | 0.83 | 30 |
+| DATE_OF_BIRTH | 1.00 | 0.57 (0.44-0.68) | 0.72 | 60 |
+| EMAIL | 1.00 | 1.00 (0.96-1.00) | 1.00 | 92 |
+| PERSON | 0.78 | 0.93 (0.89-0.96) | 0.85 | 263 |
+| PHONE | 0.98 | 0.67 (0.56-0.76) | 0.79 | 78 |
+| USERNAME | 0.98 | 0.58 (0.48-0.68) | 0.73 | 96 |
+| **All** | **0.86** | **0.82** | **0.84** | **687** |
 
-What the error analysis found: accented email addresses, IMEIs mistaken for cards, real cards failing
-Luhn next to "carte de crédit", odd phone formats, browser versions mistaken for IPs, and model
-noise ("je", "Male") tagged as names. Part of the "after" also comes from scoring lone building
-numbers ("bâtiment 2") separately, since no detector can know a bare "2" is personal data.
-Some remaining false alarms are missing labels in the dataset (an IBAN written as "the IBAN GB33…"
-has no IBAN label), so precision is a lower bound.
+Leak rate (PII not covered at all): **16.2%**. Speed: ~115 ms per example.
+
+**How it got here.** Each round: run the benchmark, read the actual misses and false alarms
+(`--errors`), fix the cause, re-run on the same sample.
+
+| Round | What the errors showed | Effect |
+|---|---|---|
+| 1 | Accented emails, IMEIs mistaken for cards, real cards failing Luhn next to "carte de crédit", odd phone formats, browser versions read as IPs, "je"/"Male" tagged as names | F1 0.77 → 0.86, leaks 21.4% → 12.2% (7 types) |
+| 2 | Added usernames and dates of birth (scope grew to 687 values, so F1 reset to 0.79) | new types in the score |
+| 3 | The model called `valer1967` a person and a "no digits in names" rule threw it away: relabel instead of drop | username recall 0.19 → 0.58 |
+| 4 | `né(e) le`, ISO timestamps, "telephone number 065…", "Hey" as a name | F1 0.84, leaks 16.2% |
+
+**Design choices visible in the numbers:**
+- Dates of birth are redacted only when the text says so ("DOB", "né le", "born"). Redacting every
+  date would break answers ("due 21/11/2026"), so precision is 1.00 and recall is the price.
+- Cards must pass Luhn *or* sit next to card words. Random digit strings with neither are kept visible.
+- Part of round 1's gain comes from scoring lone building numbers ("bâtiment 2") separately, since no
+  detector can know a bare "2" is personal data.
+- Some false alarms are missing labels in the dataset (an IBAN written as "the IBAN GB33…" has no
+  IBAN label; "Hi Rebecca" has no PERSON label), so precision is a lower bound.
 
 PII types veil doesn't target yet (passwords, ID numbers, dates of birth...) are reported
 separately instead of being silently dropped. Dataset by [AI4Privacy](https://huggingface.co/ai4privacy),

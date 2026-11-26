@@ -146,3 +146,71 @@ def test_odd_digit_runs_without_context_are_not_phones():
 def test_browser_versions_are_not_ips():
     ua = "Mozilla/5.0 (Macintosh; PPC Mac OS X 10_6_6; rv:1.9.3.20) Gecko"
     assert values(IpAddressDetector(), ua) == []
+
+
+# ---------- dates of birth and usernames ----------
+
+from veil.detectors import DateOfBirthDetector, UsernameDetector  # noqa: E402
+
+
+@pytest.mark.parametrize(
+    "text, dob",
+    [
+        ("Date de naissance: 28/07/2010.", "28/07/2010"),
+        ("DOB: January/54<br/>", "January/54"),
+        ("born on 3rd December 1989 in Lyon", "3rd December 1989"),
+        ("née le 12 mars 1990 à Sfax", "12 mars 1990"),
+        ("Birth date 1990-07-28", "1990-07-28"),
+        ("her birthday is December 3, 1989", "December 3, 1989"),
+    ],
+)
+def test_dates_of_birth_with_context(text, dob):
+    assert values(DateOfBirthDetector(), text) == [dob]
+
+
+def test_ordinary_dates_are_left_alone():
+    det = DateOfBirthDetector()
+    assert values(det, "The invoice is due 21/11/2026.") == []
+    assert values(det, "Meeting on 3rd December 2026 at 10:00") == []
+
+
+@pytest.mark.parametrize(
+    "text, user",
+    [
+        ("follow @casoh_dev for updates", "@casoh_dev"),
+        ("Username: wsgqnpedll06819 ", "wsgqnpedll06819"),
+        ("ton pseudo est *valer1967*", "valer1967"),
+        ("login=jdoe.42", "jdoe.42"),
+    ],
+)
+def test_usernames(text, user):
+    assert values(UsernameDetector(), text) == [user]
+
+
+def test_username_detector_ignores_plain_words_and_emails():
+    det = UsernameDetector()
+    assert values(det, "open the login page and the username field") == []
+    assert values(det, "mail sarah@gmail.com") == []
+
+
+@pytest.mark.parametrize(
+    "text, dob",
+    [
+        ("santé de Vereni, né(e) le 08/12/1939. Code", "08/12/1939"),
+        ("<div>Date of Birth: 1988-07-29T00:00:00</div>", "1988-07-29T00:00:00"),
+    ],
+)
+def test_more_birth_date_formats(text, dob):
+    assert values(DateOfBirthDetector(), text) == [dob]
+
+
+@pytest.mark.parametrize(
+    "text, phone",
+    [
+        ("Numéro de télé: 007-861 6214.", "007-861 6214"),
+        ("Le numéro de téléphone est 017-701 395.9967 et", "017-701 395.9967"),
+        ("Ensure your telephone number 065 9690122 is updated", "065 9690122"),
+    ],
+)
+def test_phone_context_with_filler_words(text, phone):
+    assert values(PhoneDetector(), text) == [phone]

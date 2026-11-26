@@ -47,6 +47,7 @@ line-length = 100
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM"]
+ignore = ["SIM905"]  # word lists read better as one string split on spaces
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
