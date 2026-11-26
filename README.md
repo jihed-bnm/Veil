@@ -94,6 +94,37 @@ Add `--ner` to include GLiNER.
 The leaks are exactly the names and addresses, which regex can't see. That's what `--ner` is for.
 Synthetic data is a regression guard, not a promise: real-world text will score lower.
 
+**External benchmark** on [ai4privacy/pii-masking-400k](https://huggingface.co/datasets/ai4privacy/pii-masking-400k)
+(text we didn't write, with many PII types and messy formats):
+
+```bash
+uv sync --extra ner --extra bench
+uv run python -m veil.eval --dataset ai4privacy --ner --n 500 --lang en,fr
+```
+
+**Results** (500 EN/FR examples, seed 0, patterns + GLiNER), before and after one round of error analysis:
+
+| | Before | After |
+|---|---:|---:|
+| Overall F1 | 0.77 | **0.86** |
+| Leak rate (PII not covered at all) | 21.4% | **12.2%** |
+| Credit card F1 | 0.07 | 0.83 |
+| Email recall | 0.92 | 1.00 |
+| Phone recall | 0.38 | 0.63 |
+| Person precision / recall | 0.75 / 0.94 | 0.81 / 0.92 |
+| Speed (CPU) | | ~110 ms per example |
+
+What the error analysis found: accented email addresses, IMEIs mistaken for cards, real cards failing
+Luhn next to "carte de crédit", odd phone formats, browser versions mistaken for IPs, and model
+noise ("je", "Male") tagged as names. Part of the "after" also comes from scoring lone building
+numbers ("bâtiment 2") separately, since no detector can know a bare "2" is personal data.
+Some remaining false alarms are missing labels in the dataset (an IBAN written as "the IBAN GB33…"
+has no IBAN label), so precision is a lower bound.
+
+PII types veil doesn't target yet (passwords, ID numbers, dates of birth...) are reported
+separately instead of being silently dropped. Dataset by [AI4Privacy](https://huggingface.co/ai4privacy),
+used for non-commercial evaluation under its license. It's streamed at run time, never redistributed.
+
 ## What it detects
 
 | Type | How | False-alarm guard |

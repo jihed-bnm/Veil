@@ -21,6 +21,10 @@ ner = [
     "protobuf>=7.36.2",
 ]
 
+bench = [
+    "datasets>=3.0",
+]
+
 [project.scripts]
 veil-proxy = "veil.proxy:main"
 

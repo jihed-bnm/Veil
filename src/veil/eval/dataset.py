@@ -24,6 +24,9 @@ class GoldSpan:
     start: int
     end: int
     label: str
+    # False for PII types veil doesn't try to detect yet (passwords, ID numbers...).
+    # They're scored separately so the main numbers stay fair, but still reported.
+    in_scope: bool = True
 
 
 @dataclass

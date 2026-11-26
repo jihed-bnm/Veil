@@ -99,3 +99,50 @@ def test_version_numbers_are_not_ips():
     assert values(det, "We released version 1.2.3.4 today") == []
     assert values(det, "upgrade to v 10.0.0.1") == []
     assert values(det, "server 10.0.0.1 is down") == ["10.0.0.1"]
+
+
+# ---------- fixes from the ai4privacy error analysis ----------
+
+
+@pytest.mark.parametrize(
+    "email", ["maïssalepers@hotmail.com", "1968fraidoon.königsmark@yahoo.com", "nkaït@hotmail.com"]
+)
+def test_accented_emails(email):
+    assert values(EmailDetector(), f"écris à {email} stp") == [email]
+
+
+def test_imei_is_not_a_card():
+    # 15 digits AND passes Luhn, but it's a phone serial number
+    assert values(CreditCardDetector(), "IMEI : 490154203237518.") == []
+
+
+def test_numbers_not_starting_like_cards_are_ignored():
+    assert values(CreditCardDetector(), "Contact 773668466023040 now") == []
+
+
+def test_card_context_accepts_numbers_failing_luhn():
+    det = CreditCardDetector()
+    assert values(det, "votre carte de crédit 5081730175831079 pour") == ["5081730175831079"]
+    assert values(det, "Payment method: 3114430225228889607 ok") == ["3114430225228889607"]
+    assert values(det, "reference 5081730175831079 ok") == []  # no context, fails Luhn
+
+
+@pytest.mark.parametrize(
+    "text, phone",
+    [
+        ("-Téléphone: 0142.08.003.0945  -E-mail", "0142.08.003.0945"),
+        ("Contactez Temps plein au 0246-16646115.", "0246-16646115"),
+        ("call (555) 123-4567 today", "(555) 123-4567"),
+    ],
+)
+def test_odd_phone_formats_with_context(text, phone):
+    assert values(PhoneDetector(), text) == [phone]
+
+
+def test_odd_digit_runs_without_context_are_not_phones():
+    assert values(PhoneDetector(), "Invoice 0142.08.003.0945 paid") == []
+
+
+def test_browser_versions_are_not_ips():
+    ua = "Mozilla/5.0 (Macintosh; PPC Mac OS X 10_6_6; rv:1.9.3.20) Gecko"
+    assert values(IpAddressDetector(), ua) == []

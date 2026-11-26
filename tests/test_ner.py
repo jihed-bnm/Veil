@@ -105,3 +105,23 @@ def test_empty_text_skips_model():
     fake = FakeGliner({})
     assert GlinerDetector(model=fake).detect("   ") == []
     assert fake.calls == []
+
+
+def test_model_nonsense_is_vetoed():
+    fake = FakeGliner(
+        {
+            "je": "person",
+            "Monsieur Autre": "person",
+            "064771443980367": "person",
+            "quartier": "street address",
+            "00:0e:8c:2e:1c:e8": "street address",
+            "Penthouse 412": "street address",
+            "Ortiz-Marshall": "person",
+        }
+    )
+    text = (
+        "Par la présente, je signe. Monsieur Autre. Patient 064771443980367. "
+        "Quel quartier ? MAC 00:0e:8c:2e:1c:e8, Penthouse 412, Ortiz-Marshall."
+    )
+    kept = {s.value for s in GlinerDetector(model=fake).detect(text)}
+    assert kept == {"Penthouse 412", "Ortiz-Marshall"}

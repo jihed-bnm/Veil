@@ -13,10 +13,18 @@ Plus one privacy-first number:
 
 A prediction counts as correct if it overlaps a gold span with the same label
 ("partial match"). Exact boundaries matter less here than coverage.
+
+Recall comes with a 95% Wilson confidence interval: with 21 examples, "1.00"
+really means "somewhere between ~0.85 and 1.00". Small samples, wide ranges.
+
+Gold spans marked out-of-scope (PII types veil doesn't target yet, like
+passwords or ID numbers) are kept out of the main table, and predictions that
+land on them aren't counted as false alarms. Their coverage is reported apart.
 """
 
 from __future__ import annotations
 
+import math
 import time
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -44,6 +52,16 @@ class LabelScore:
         p, r = self.precision, self.recall
         return 2 * p * r / (p + r) if p + r else 0.0
 
+    def recall_interval(self, z: float = 1.96) -> tuple[float, float]:
+        """95% Wilson score interval for recall (well-behaved even at 0% or 100%)."""
+        n = self.tp + self.fn
+        if n == 0:
+            return (0.0, 1.0)
+        p = self.tp / n
+        centre = (p + z * z / (2 * n)) / (1 + z * z / n)
+        margin = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / (1 + z * z / n)
+        return (max(0.0, centre - margin), min(1.0, centre + margin))
+
 
 @dataclass
 class Report:
@@ -54,20 +72,40 @@ class Report:
     negatives: int = 0
     examples: int = 0
     seconds: float = 0.0
+    # label -> examples of misses / false alarms, for error analysis
+    misses: dict[str, list[str]] = field(default_factory=lambda: defaultdict(list))
+    false_alarms: dict[str, list[str]] = field(default_factory=lambda: defaultdict(list))
+    # out-of-scope types: label -> [covered, total]
+    out_of_scope: dict[str, list[int]] = field(default_factory=lambda: defaultdict(lambda: [0, 0]))
 
     @property
     def leak_rate(self) -> float:
         return self.leaked / self.gold_total if self.gold_total else 0.0
 
+    def errors_markdown(self, limit: int = 5) -> str:
+        """Concrete examples of what went wrong. Error analysis beats guessing."""
+        out = ["", "### Error analysis", ""]
+        for title, bucket in (("Missed", self.misses), ("False alarms", self.false_alarms)):
+            for label in sorted(bucket):
+                out.append(f"**{title}: {label}** ({len(bucket[label])} total)")
+                out += [f"- `{snippet}`" for snippet in bucket[label][:limit]]
+                out.append("")
+        return "\n".join(out)
+
     def to_markdown(self) -> str:
         rows = [
-            "| Type | Precision | Recall | F1 | Support |",
+            "| Type | Precision | Recall (95% CI) | F1 | Support |",
             "|---|---:|---:|---:|---:|",
         ]
         for label in sorted(self.per_label):
             s = self.per_label[label]
+            if s.tp + s.fn == 0:  # nothing of this type in the data: only false alarms exist
+                rows.append(f"| {label} | — ({s.fp} false alarms) | — | — | 0 |")
+                continue
+            lo, hi = s.recall_interval()
             rows.append(
-                f"| {label} | {s.precision:.2f} | {s.recall:.2f} | {s.f1:.2f} | {s.tp + s.fn} |"
+                f"| {label} | {s.precision:.2f} | {s.recall:.2f} ({lo:.2f}-{hi:.2f}) | "
+                f"{s.f1:.2f} | {s.tp + s.fn} |"
             )
         total = LabelScore(
             sum(s.tp for s in self.per_label.values()),
@@ -87,7 +125,26 @@ class Report:
             f"in {self.negatives} PII-free sentences",
             f"- **Speed:** {ms:.1f} ms per example ({self.examples} examples)",
         ]
+        if self.out_of_scope:
+            rows += [
+                "",
+                "**Not targeted yet** (share caught anyway by other detectors):",
+                "",
+                "| Type | Covered | Support |",
+                "|---|---:|---:|",
+            ]
+            for label, (covered, total_n) in sorted(
+                self.out_of_scope.items(), key=lambda kv: -kv[1][1]
+            ):
+                rows.append(f"| {label} | {covered / total_n:.2f} | {total_n} |")
         return "\n".join(rows)
+
+
+def _context(text: str, start: int, end: int, width: int = 30) -> str:
+    """'...text before [[THE SPAN]] text after...' on one line."""
+    before = text[max(0, start - width) : start]
+    after = text[end : end + width]
+    return f"…{before}[[{text[start:end]}]]{after}…".replace("\n", " ").replace("`", "'")
 
 
 def _overlaps(a_start: int, a_end: int, b_start: int, b_end: int) -> bool:
@@ -104,7 +161,19 @@ def evaluate(veil: Veil, examples: list[Example]) -> Report:
             report.false_alarms_on_negatives += len(predicted)
 
         matched_pred: set[int] = set()
+        excused: set[int] = set()  # predictions landing on out-of-scope PII: not false alarms
         for gold in ex.spans:
+            if not gold.in_scope:
+                hits = [
+                    i
+                    for i, p in enumerate(predicted)
+                    if _overlaps(gold.start, gold.end, p.start, p.end)
+                ]
+                excused.update(hits)
+                entry = report.out_of_scope[gold.label]
+                entry[0] += bool(hits)
+                entry[1] += 1
+                continue
             report.gold_total += 1
             covered = False
             hit = None
@@ -118,12 +187,14 @@ def evaluate(veil: Veil, examples: list[Example]) -> Report:
                 report.leaked += 1
             if hit is None:
                 report.per_label[gold.label].fn += 1
+                report.misses[gold.label].append(_context(ex.text, gold.start, gold.end))
             else:
                 matched_pred.add(hit)
                 report.per_label[gold.label].tp += 1
 
         for i, p in enumerate(predicted):
-            if i not in matched_pred:
+            if i not in matched_pred and i not in excused:
                 report.per_label[p.label].fp += 1
+                report.false_alarms[p.label].append(_context(ex.text, p.start, p.end))
     report.seconds = time.perf_counter() - started
     return report

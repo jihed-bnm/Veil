@@ -59,6 +59,63 @@ def chunk_text(text: str, max_chars: int = 800) -> list[tuple[int, str]]:
     return chunks
 
 
+# Words the model sometimes tags as a "person" that never are (found via error analysis).
+_NOT_NAMES = {
+    "je",
+    "tu",
+    "il",
+    "elle",
+    "on",
+    "nous",
+    "vous",
+    "ils",
+    "elles",
+    "moi",
+    "toi",
+    "i",
+    "you",
+    "he",
+    "she",
+    "we",
+    "they",
+    "me",
+    "him",
+    "her",
+    "male",
+    "female",
+    "homme",
+    "femme",
+    "autre",
+    "other",
+    "monsieur",
+    "madame",
+    "mademoiselle",
+    "m",
+    "mme",
+    "mlle",
+    "mr",
+    "mrs",
+    "ms",
+    "dr",
+}
+_MAC = re.compile(r"(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}", re.IGNORECASE)
+
+
+def plausible(label: str, value: str) -> bool:
+    """Cheap sanity checks on model output. Models guess; rules veto obvious nonsense."""
+    words = value.split()
+    if label == "PERSON":
+        if any(ch.isdigit() for ch in value) or len(value) < 2:
+            return False
+        return not all(w.strip(".").casefold() in _NOT_NAMES for w in words)
+    if label == "ADDRESS":
+        if _MAC.search(value):
+            return False
+        # a single word with no number ("quartier") isn't an address
+        return len(words) > 1 or any(ch.isdigit() for ch in value)
+    return True
+
+
 _EDGE_JUNK = re.compile(r"^[\s,.;:!?\"'()]+|[\s,.;:!?\"'()]+$")
 
 
@@ -104,7 +161,7 @@ class GlinerDetector(Detector):
                 raw = text[start:end]
                 lead = len(raw) - len(raw.lstrip(" ,.;:!?\"'()"))
                 value = _EDGE_JUNK.sub("", raw)
-                if not value:
+                if not value or not plausible(label, value):
                     continue
                 start += lead
                 spans.append(
