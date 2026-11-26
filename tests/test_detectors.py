@@ -79,3 +79,23 @@ def test_ip():
     det = IpAddressDetector()
     assert values(det, "login from 192.168.1.42 failed") == ["192.168.1.42"]
     assert values(det, "version 999.1.2.3") == []
+
+
+# ---------- regressions found by the benchmark ----------
+
+
+def test_phone_not_found_inside_invalid_iban():
+    # Mixed grouping "0112 3456 78" used to match as a French phone number.
+    assert values(PhoneDetector(), "Reference FR76 3000 6000 0112 3456 7890 188 is invalid") == []
+
+
+def test_phone_requires_consistent_separators():
+    assert values(PhoneDetector(), "call 06 12 34 56 78") == ["06 12 34 56 78"]
+    assert values(PhoneDetector(), "code 0612 34 5678") == []
+
+
+def test_version_numbers_are_not_ips():
+    det = IpAddressDetector()
+    assert values(det, "We released version 1.2.3.4 today") == []
+    assert values(det, "upgrade to v 10.0.0.1") == []
+    assert values(det, "server 10.0.0.1 is down") == ["10.0.0.1"]

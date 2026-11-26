@@ -10,18 +10,23 @@ works by pointing it at this server instead of the real API.
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 from collections import Counter
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
 import httpx
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from veil import Vault, Veil
+from veil.detectors import GlinerDetector, default_detectors
 from veil.proxy.settings import Settings
+from veil.streaming import StreamRestorer
 
 log = logging.getLogger("veil.proxy")
 
@@ -56,10 +61,19 @@ def create_app(
     transport: httpx.AsyncBaseTransport | None = None,  # injectable for tests
 ) -> FastAPI:
     settings = settings or Settings.from_env()
-    veil = veil or Veil()
+    if veil is None:
+        detectors = default_detectors()
+        if settings.ner:
+            detectors.append(GlinerDetector(settings.ner_model, threshold=settings.ner_threshold))
+        veil = Veil(detectors)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        # Load ML models at startup, not on the first user request.
+        for detector in veil.detectors:
+            if isinstance(detector, GlinerDetector):
+                log.info("loading NER model %s ...", detector.model_name)
+                await run_in_threadpool(detector.load)
         # One shared HTTP client: reuses connections instead of opening one per request.
         async with httpx.AsyncClient(
             base_url=settings.upstream_url,
@@ -69,7 +83,7 @@ def create_app(
             app.state.client = client
             yield
 
-    app = FastAPI(title="veil", version="0.2.0", lifespan=lifespan)
+    app = FastAPI(title="veil", version="0.3.0", lifespan=lifespan)
 
     def upstream_headers(request: Request) -> dict[str, str]:
         headers = {k: v for k, v in request.headers.items() if k.lower() not in HOP_HEADERS}
@@ -78,8 +92,12 @@ def create_app(
         return headers
 
     @app.get("/health")
-    async def health() -> dict[str, str]:
-        return {"status": "ok", "upstream": settings.upstream_url}
+    async def health() -> dict[str, Any]:
+        return {
+            "status": "ok",
+            "upstream": settings.upstream_url,
+            "detectors": [d.name for d in veil.detectors],
+        }
 
     @app.get("/v1/models")
     async def models(request: Request) -> Response:
@@ -94,15 +112,16 @@ def create_app(
         except ValueError:
             return error(400, "Request body must be JSON.")
 
-        if body.get("stream"):
-            # Streaming needs a buffer for placeholders split across chunks: coming in v0.3.
-            return error(400, "veil does not support stream=true yet. Use stream=false.")
-
         messages = body.get("messages")
         if not isinstance(messages, list):
             return error(400, "`messages` must be a list.")
 
-        body["messages"], vault = veil.redact_messages(messages)
+        # Detection can be CPU-heavy (the NER model): run it off the event loop
+        # so one slow request doesn't freeze every other request.
+        body["messages"], vault = await run_in_threadpool(veil.redact_messages, messages)
+
+        if body.get("stream"):
+            return await stream_chat(request, body, vault, started)
 
         try:
             upstream = await app.state.client.post(
@@ -119,18 +138,7 @@ def create_app(
         data = upstream.json()
         restore_response(data, veil, vault)
 
-        latency_ms = round((time.perf_counter() - started) * 1000)
-        counts = Counter(ph.strip("<>").rsplit("_", 1)[0] for ph in vault.mapping)
-        usage = data.get("usage") or {}
-        # Log WHAT was protected and how it performed, never the values themselves.
-        log.info(
-            "model=%s redacted=%s latency_ms=%d prompt_tokens=%s completion_tokens=%s",
-            body.get("model"),
-            dict(counts) or "{}",
-            latency_ms,
-            usage.get("prompt_tokens"),
-            usage.get("completion_tokens"),
-        )
+        latency_ms = log_request(body, vault, started, data.get("usage"))
         return JSONResponse(
             data,
             headers={
@@ -139,7 +147,94 @@ def create_app(
             },
         )
 
+    async def stream_chat(
+        request: Request, body: dict[str, Any], vault: Vault, started: float
+    ) -> Response:
+        """Forward a streamed request, restoring placeholders piece by piece."""
+        client: httpx.AsyncClient = app.state.client
+        req = client.build_request(
+            "POST", "/chat/completions", json=body, headers=upstream_headers(request)
+        )
+        try:
+            upstream = await client.send(req, stream=True)
+        except httpx.HTTPError as exc:
+            log.warning("upstream unreachable: %s", type(exc).__name__)
+            return error(502, f"Could not reach upstream at {settings.upstream_url}.")
+
+        if upstream.status_code >= 400:
+            content = await upstream.aread()
+            await upstream.aclose()
+            return Response(content, upstream.status_code, media_type="application/json")
+
+        async def events() -> AsyncIterator[str]:
+            restorers: dict[int, StreamRestorer] = {}  # one per choice (n>1 gives several)
+            last: dict[str, Any] = {}
+            usage = None
+            try:
+                # Server-Sent Events: lines like `data: {...json...}`, ending with `data: [DONE]`
+                async for line in upstream.aiter_lines():
+                    if not line.startswith("data:"):
+                        continue
+                    payload = line[5:].strip()
+                    if payload == "[DONE]":
+                        break
+                    chunk = json.loads(payload)
+                    last, usage = chunk, chunk.get("usage") or usage
+                    for choice in chunk.get("choices", []):
+                        restorer = restorers.setdefault(
+                            choice.get("index", 0), StreamRestorer(veil, vault)
+                        )
+                        delta = choice.get("delta") or {}
+                        if isinstance(delta.get("content"), str):
+                            delta["content"] = restorer.feed(delta["content"])
+                        if choice.get("finish_reason"):
+                            delta["content"] = (delta.get("content") or "") + restorer.flush()
+                    yield f"data: {json.dumps(chunk)}\n\n"
+
+                # Anything still held back (stream ended without a finish_reason)
+                for index, restorer in restorers.items():
+                    rest = restorer.flush()
+                    if rest:
+                        extra = {k: v for k, v in last.items() if k in {"id", "object", "model"}}
+                        extra["choices"] = [
+                            {"index": index, "delta": {"content": rest}, "finish_reason": None}
+                        ]
+                        yield f"data: {json.dumps(extra)}\n\n"
+                yield "data: [DONE]\n\n"
+            finally:
+                await upstream.aclose()
+                log_request(body, vault, started, usage, streamed=True)
+
+        return StreamingResponse(
+            events(),
+            media_type="text/event-stream",
+            headers={"x-veil-redacted": str(len(vault))},
+        )
+
     return app
+
+
+def log_request(
+    body: dict[str, Any],
+    vault: Vault,
+    started: float,
+    usage: dict[str, Any] | None,
+    streamed: bool = False,
+) -> int:
+    """Log WHAT was protected and how it performed, never the values themselves."""
+    latency_ms = round((time.perf_counter() - started) * 1000)
+    counts = Counter(ph.strip("<>").rsplit("_", 1)[0] for ph in vault.mapping)
+    usage = usage or {}
+    log.info(
+        "model=%s stream=%s redacted=%s latency_ms=%d prompt_tokens=%s completion_tokens=%s",
+        body.get("model"),
+        streamed,
+        dict(counts) or "{}",
+        latency_ms,
+        usage.get("prompt_tokens"),
+        usage.get("completion_tokens"),
+    )
+    return latency_ms
 
 
 def error(status: int, message: str) -> JSONResponse:

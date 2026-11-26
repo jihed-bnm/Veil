@@ -1,6 +1,6 @@
 [project]
 name = "veil"
-version = "0.2.0"
+version = "0.3.0"
 description = "Keep personal data out of LLM prompts and put it back in the answers. GDPR-friendly redaction for OpenAI-compatible APIs."
 readme = "README.md"
 license = "MIT"
@@ -14,6 +14,11 @@ proxy = [
     "fastapi>=0.165.0",
     "httpx>=0.29.0",
     "uvicorn[standard]>=0.54.0",
+]
+
+ner = [
+    "gliner>=0.2.30",
+    "protobuf>=7.36.2",
 ]
 
 [project.scripts]

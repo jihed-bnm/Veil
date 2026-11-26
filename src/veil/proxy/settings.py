@@ -4,6 +4,9 @@ VEIL_UPSTREAM_URL      where to forward requests (default: local Ollama)
 VEIL_UPSTREAM_API_KEY  key for the upstream; if unset, the client's own
                        Authorization header is passed through
 VEIL_TIMEOUT_SECONDS   upstream timeout (default 120; local models can be slow)
+VEIL_NER               1 to also detect names/addresses with GLiNER (needs veil[ner])
+VEIL_NER_MODEL         GLiNER model id (default urchade/gliner_multi_pii-v1)
+VEIL_NER_THRESHOLD     confidence cut-off, 0-1 (default 0.5)
 """
 
 from __future__ import annotations
@@ -17,6 +20,9 @@ class Settings:
     upstream_url: str = "http://127.0.0.1:11434/v1"
     upstream_api_key: str | None = None
     timeout_seconds: float = 120.0
+    ner: bool = False
+    ner_model: str = "urchade/gliner_multi_pii-v1"
+    ner_threshold: float = 0.5
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -24,4 +30,7 @@ class Settings:
             upstream_url=os.getenv("VEIL_UPSTREAM_URL", cls.upstream_url).rstrip("/"),
             upstream_api_key=os.getenv("VEIL_UPSTREAM_API_KEY") or None,
             timeout_seconds=float(os.getenv("VEIL_TIMEOUT_SECONDS", cls.timeout_seconds)),
+            ner=os.getenv("VEIL_NER", "0").lower() in {"1", "true", "yes"},
+            ner_model=os.getenv("VEIL_NER_MODEL", cls.ner_model),
+            ner_threshold=float(os.getenv("VEIL_NER_THRESHOLD", cls.ner_threshold)),
         )

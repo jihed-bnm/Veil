@@ -141,7 +141,6 @@ def test_upstream_down_returns_502():
 @pytest.mark.parametrize(
     "payload, status",
     [
-        ({"model": "m", "messages": [], "stream": True}, 400),
         ({"model": "m", "messages": "not a list"}, 400),
     ],
 )

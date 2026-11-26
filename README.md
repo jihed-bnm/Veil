@@ -43,6 +43,19 @@ client.chat.completions.create(model="llama3.2", messages=[...])
 | `VEIL_UPSTREAM_URL` | `http://127.0.0.1:11434/v1` (Ollama) | Any OpenAI-compatible API: OpenAI, Mistral, Groq, vLLM... |
 | `VEIL_UPSTREAM_API_KEY` | unset | Upstream key. If unset, the client's `Authorization` header is passed through. |
 | `VEIL_TIMEOUT_SECONDS` | `120` | Upstream timeout |
+| `VEIL_NER` | `0` | `1` = also detect names and addresses with GLiNER |
+| `VEIL_NER_MODEL` | `urchade/gliner_multi_pii-v1` | Any GLiNER model |
+| `VEIL_NER_THRESHOLD` | `0.5` | Higher = fewer false alarms, more misses |
+
+**Streaming** (`stream=true`) works too: veil holds back any tail that could be a
+half-received placeholder (`<IB` … `AN_1>`) and releases it once complete.
+
+**Names and addresses** need a small ML model ([GLiNER](https://github.com/urchade/GLiNER), runs on CPU):
+```bash
+uv sync --extra proxy --extra ner
+set VEIL_NER=1            # PowerShell: $env:VEIL_NER=1 · Linux/macOS: export VEIL_NER=1
+uv run veil-proxy         # first start downloads the model (~1GB), then it's cached
+```
 
 Every response carries `x-veil-redacted` (values protected) and `x-veil-latency-ms` headers.
 Logs record *which types* were redacted, token usage and latency, **never the values**.
@@ -55,7 +68,33 @@ docker run -p 8080:8080 veil      # reaches Ollama on your host via host.docker.
 
 **Try it:** `uv run python examples/demo.py` shows what you sent, what the model saw, and what came back.
 
-## What it detects (v0.1)
+## Benchmark
+
+`uv run python -m veil.eval` scores detectors on 300 synthetic EN/FR/TN sentences,
+including hard negatives (invalid IBANs, order numbers, version strings, brand and city names).
+Add `--ner` to include GLiNER.
+
+**Patterns only:**
+
+| Type | Precision | Recall | F1 | Support |
+|---|---:|---:|---:|---:|
+| ADDRESS | 1.00 | 0.00 | 0.00 | 69 |
+| CREDIT_CARD | 1.00 | 1.00 | 1.00 | 36 |
+| EMAIL | 1.00 | 1.00 | 1.00 | 148 |
+| IBAN | 1.00 | 1.00 | 1.00 | 38 |
+| IP_ADDRESS | 1.00 | 1.00 | 1.00 | 21 |
+| PERSON | 1.00 | 0.00 | 0.00 | 180 |
+| PHONE | 1.00 | 1.00 | 1.00 | 78 |
+| **All** | **1.00** | **0.56** | **0.72** | **570** |
+
+- **Leak rate:** 43.7% of PII values not covered at all (249/570)
+- **False alarms on hard negatives:** 0 in 59 PII-free sentences
+- **Speed:** 0.0 ms per example (300 examples)
+
+The leaks are exactly the names and addresses, which regex can't see. That's what `--ner` is for.
+Synthetic data is a regression guard, not a promise: real-world text will score lower.
+
+## What it detects
 
 | Type | How | False-alarm guard |
 |---|---|---|
@@ -63,9 +102,15 @@ docker run -p 8080:8080 veil      # reaches Ollama on your host via host.docker.
 | IBAN | pattern | ISO 13616 mod-97 checksum |
 | Credit card | pattern | Luhn checksum |
 | Phone | FR, TN, and international `+XX` formats | digit-count check |
-| IPv4 | pattern | real address validation |
+| IPv4 | pattern | real address validation, ignores `version 1.2.3.4` |
+| Person name | GLiNER (optional) | confidence threshold |
+| Street address | GLiNER (optional) | confidence threshold |
 
-Names and addresses (ML-based detection) are coming in v0.3.
+## Known limitations
+
+- Partial names: "Sarah Martin" and later "Sarah" alone get different placeholders.
+- Streamed **tool-call arguments** are not restored yet (non-streamed ones are).
+- Small local models sometimes paraphrase placeholders away. Restore can't bring back what the model didn't write.
 
 ## Design choices
 
@@ -81,7 +126,7 @@ Names and addresses (ML-based detection) are coming in v0.3.
 
 - [x] v0.1: core engine, pattern detectors, vault, redact/restore
 - [x] v0.2: OpenAI-compatible proxy (FastAPI), PII-free logs, Docker
-- [ ] v0.3: name/address detection (GLiNER), streaming, evaluation benchmark
+- [x] v0.3: name/address detection (GLiNER), streaming, evaluation benchmark
 - [ ] v0.4: LangChain integration, MCP server
 
 ## Development

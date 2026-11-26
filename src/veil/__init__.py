@@ -5,4 +5,4 @@ from veil.entities import Span
 from veil.vault import Vault
 
 __all__ = ["RedactionResult", "Span", "Vault", "Veil"]
-__version__ = "0.2.0"
+__version__ = "0.3.0"

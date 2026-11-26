@@ -97,9 +97,11 @@ class PhoneDetector(RegexDetector):
         "|".join(
             [
                 # France: 06 12 34 56 78 / +33 6 12 34 56 78 / 0033612345678
-                rf"(?:\+33{_sep}|0033{_sep}|\b0)[1-9](?:{_sep}\d{{2}}){{4}}",
+                # (?P=fr) forces the SAME separator between every pair, so digit runs
+                # inside other numbers ("0112 3456 78") don't look like a phone.
+                rf"(?:\+33{_sep}|0033{_sep}|\b0)[1-9](?P<fr>[\s.-]?)\d{{2}}(?:(?P=fr)\d{{2}}){{3}}(?![\w])",
                 # Tunisia: +216 22 123 456 / 00216 98123456
-                rf"(?:\+216|00216){_sep}[2-9]\d(?:{_sep}\d{{3}}){{2}}",
+                rf"(?:\+216|00216){_sep}[2-9]\d(?P<tn>[\s.-]?)\d{{3}}(?P=tn)\d{{3}}(?![\w])",
                 # Generic international: +44 20 7946 0958, +1 415 555 2671
                 r"\+[1-9]\d{0,2}(?:[\s.-]?\d){6,12}",
             ]
@@ -114,6 +116,15 @@ class IpAddressDetector(RegexDetector):
     label = "IP_ADDRESS"
     priority = 30
     pattern = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
+    # "version 1.2.3.4" is a valid IPv4 shape but not an address. Look at context.
+    _version_context = re.compile(r"(?:version|release|build|v)\s*$", re.IGNORECASE)
+
+    def detect(self, text: str) -> list[Span]:
+        return [
+            s
+            for s in super().detect(text)
+            if not self._version_context.search(text[max(0, s.start - 12) : s.start])
+        ]
 
     def validate(self, value: str) -> bool:
         try:

@@ -1,0 +1,107 @@
+"""NER detector tests with a fake model: fast, no download, no torch.
+
+The fake behaves like GLiNER's predict_entities: it returns dicts with
+start/end offsets *relative to the text it was given*. That's exactly what
+lets us test the tricky parts (chunk offsets, trimming, label mapping)
+without the real model.
+"""
+
+import re
+
+from veil import Veil
+from veil.detectors import GlinerDetector, default_detectors
+from veil.detectors.ner import chunk_text
+
+
+class FakeGliner:
+    def __init__(self, entities: dict[str, str], score: float = 0.9):
+        self.entities = entities  # surface text -> GLiNER label
+        self.score = score
+        self.calls: list[str] = []
+
+    def predict_entities(self, text, labels, threshold=0.5):
+        self.calls.append(text)
+        found = []
+        for surface, label in self.entities.items():
+            for m in re.finditer(re.escape(surface), text):
+                found.append(
+                    {
+                        "start": m.start(),
+                        "end": m.end(),
+                        "text": surface,
+                        "label": label,
+                        "score": self.score,
+                    }
+                )
+        return [e for e in found if e["score"] >= threshold]
+
+
+def test_finds_names_and_addresses():
+    det = GlinerDetector(
+        model=FakeGliner({"Sarah Martin": "person", "12 rue de Rivoli": "street address"})
+    )
+    spans = det.detect("Ship to Sarah Martin, 12 rue de Rivoli, Paris.")
+    assert [(s.label, s.value) for s in spans] == [
+        ("PERSON", "Sarah Martin"),
+        ("ADDRESS", "12 rue de Rivoli"),
+    ]
+
+
+def test_trims_punctuation_the_model_grabbed():
+    det = GlinerDetector(model=FakeGliner({"Sarah Martin,": "person"}))
+    text = "Hi Sarah Martin, welcome"
+    [span] = det.detect(text)
+    assert span.value == "Sarah Martin"
+    assert text[span.start : span.end] == "Sarah Martin"
+
+
+def test_low_confidence_dropped():
+    det = GlinerDetector(model=FakeGliner({"Apple": "person"}, score=0.3), threshold=0.5)
+    assert det.detect("I bought an Apple laptop") == []
+
+
+def test_unknown_labels_ignored():
+    det = GlinerDetector(model=FakeGliner({"Paris": "city"}))
+    assert det.detect("Meet in Paris") == []
+
+
+def test_offsets_correct_across_chunks():
+    filler = "This sentence is filler text. " * 40  # ~1200 chars, forces chunking
+    text = filler + "Contact Karim Ben Ali today."
+    fake = FakeGliner({"Karim Ben Ali": "person"})
+    [span] = GlinerDetector(model=fake).detect(text)
+    assert len(fake.calls) > 1
+    assert text[span.start : span.end] == "Karim Ben Ali"
+
+
+def test_chunks_cover_text_and_respect_size():
+    text = "Word number one. " * 200
+    chunks = chunk_text(text, max_chars=300)
+    assert "".join(c for _, c in chunks) == text
+    assert all(len(c) <= 300 for _, c in chunks)
+    assert all(text[o : o + len(c)] == c for o, c in chunks)
+
+
+def test_full_engine_with_names_round_trip():
+    fake = FakeGliner({"Sarah Martin": "person"})
+    veil = Veil([*default_detectors(), GlinerDetector(model=fake)])
+    text = "Refund Sarah Martin at sarah.martin@gmail.com"
+    result = veil.redact(text)
+    assert result.text == "Refund <PERSON_1> at <EMAIL_1>"
+    assert (
+        veil.restore("Done, <PERSON_1> was refunded.", result.vault)
+        == "Done, Sarah Martin was refunded."
+    )
+
+
+def test_regex_beats_ner_when_they_overlap():
+    # If the model wrongly calls an email a person, the validated pattern wins.
+    fake = FakeGliner({"sarah.martin@gmail.com": "person"})
+    veil = Veil([*default_detectors(), GlinerDetector(model=fake)])
+    assert veil.redact("mail sarah.martin@gmail.com").text == "mail <EMAIL_1>"
+
+
+def test_empty_text_skips_model():
+    fake = FakeGliner({})
+    assert GlinerDetector(model=fake).detect("   ") == []
+    assert fake.calls == []
