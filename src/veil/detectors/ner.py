@@ -69,14 +69,20 @@ _NOT_NAMES = set(
     male female homme femme autre other
     monsieur madame mademoiselle m mme mlle mr mrs ms dr
     hey hi hello dear bonjour salut coucou cher chère
+    mister sir madam senator sénateur mon ma son sa enfant child
     """.split()
 )
+# Wallet addresses and placeholders already present in the text are never names or addresses.
+_CRYPTO = re.compile(r"0x[0-9a-fA-F]{20,}|[13][1-9A-HJ-NP-Za-km-z]{25,34}|bc1[0-9a-z]{20,}")
+_DOMAIN = re.compile(r"[\w-]+(?:\.[\w-]+)*\.(?:com|org|net|ch|fr|io|de|tn|uk|co|info|biz)", re.I)
 _MAC = re.compile(r"(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}", re.IGNORECASE)
 
 
 def plausible(label: str, value: str) -> bool:
     """Cheap sanity checks on model output. Models guess; rules veto obvious nonsense."""
     words = value.split()
+    if "[" in value or "]" in value or _CRYPTO.fullmatch(value):
+        return False  # "[STREET_21]" placeholders, "0xdd70e5..." wallet addresses
     if label == "PERSON":
         if any(ch.isdigit() for ch in value) or len(value) < 2:
             return False
@@ -84,6 +90,8 @@ def plausible(label: str, value: str) -> bool:
     if label == "USERNAME":
         # one token, and not a plain dictionary-looking word ("admin" is fine to keep visible)
         if "/" in value:  # "Opera/8.10" is a browser version, not a user
+            return False
+        if _DOMAIN.fullmatch(value):  # "deshusses.ch" is a website
             return False
         return len(words) == 1 and len(value) >= 3 and bool(re.search(r"[\d_.]", value))
     if label == "ADDRESS":

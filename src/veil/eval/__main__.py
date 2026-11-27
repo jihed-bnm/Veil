@@ -44,8 +44,9 @@ def build_detectors(args: argparse.Namespace) -> tuple[list, str]:
     if args.phonelib:
         from veil.detectors.phonelib import LibPhoneDetector
 
-        detectors.append(LibPhoneDetector())
-        parts.append("libphonenumber")
+        regions = tuple(r.strip().upper() for r in args.phone_regions.split(","))
+        detectors.append(LibPhoneDetector(regions))
+        parts.append(f"libphonenumber ({','.join(regions)})")
     if args.ner:
         per_type = parse_thresholds(args.thresholds) if args.thresholds else {}
         ner = GlinerDetector(
@@ -85,6 +86,9 @@ def main() -> None:
     )
     parser.add_argument(
         "--phonelib", action="store_true", help="add the libphonenumber phone detector"
+    )
+    parser.add_argument(
+        "--phone-regions", default="FR,US,GB", help="with --phonelib: regions to try"
     )
     parser.add_argument(
         "--errors", type=int, default=0, metavar="K", help="show K examples of each error type"

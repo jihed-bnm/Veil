@@ -19,7 +19,10 @@ import ipaddress
 from veil.detectors.base import Detector
 from veil.entities import Span
 
-DEFAULT_REGIONS = ("FR", "TN", "US", "GB")
+# Tunisia (8-digit numbers) left out by default: on dev it cost 6 points of precision
+# for 1 point of recall. Tunisian numbers with +216 are still caught by PhoneDetector,
+# and local 8-digit ones are caught there when phone words surround them.
+DEFAULT_REGIONS = ("FR", "US", "GB")
 
 
 def _is_ip(value: str) -> bool:
@@ -28,6 +31,12 @@ def _is_ip(value: str) -> bool:
     except ValueError:
         return False
     return True
+
+
+def _inside_code(text: str, start: int) -> bool:
+    """True when the number is glued to letters before it: 'DOC-2012...', 'ID7712...'."""
+    before = text[max(0, start - 2) : start]
+    return bool(before) and (before[-1].isalnum() or (before[-1] == "-" and before[:1].isalpha()))
 
 
 class LibPhoneDetector(Detector):
@@ -50,6 +59,8 @@ class LibPhoneDetector(Detector):
                 span = Span(match.start, match.end, self.label, match.raw_string, 1.0, self.name)
                 if _is_ip(match.raw_string):
                     continue  # "40.57.159.180" parses as a valid number in some regions
+                if _inside_code(text, match.start):
+                    continue  # "FILE-201206-7494" is a document code, not a US number
                 if not any(span.overlaps(s) for s in spans):
                     spans.append(span)
         return sorted(spans, key=lambda s: s.start)

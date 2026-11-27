@@ -163,3 +163,22 @@ def test_parse_thresholds():
     from veil.detectors.ner import parse_thresholds
 
     assert parse_thresholds("person=0.4, ADDRESS=0.25,") == {"PERSON": 0.4, "ADDRESS": 0.25}
+
+
+def test_titles_placeholders_wallets_and_domains_vetoed():
+    fake = FakeGliner(
+        {
+            "Mister": "person",
+            "mon enfant": "person",
+            "[STREET_21]": "street address",
+            "0xdd70e5312435fd69f03f4bdf53054b43569fb2d9": "street address",
+            "deshusses.ch": "username",
+            "pauline.wittwit": "username",
+        }
+    )
+    text = (
+        "Mister signed. Je consens que mon enfant vienne. Address: [STREET_21]. "
+        "Wallet 0xdd70e5312435fd69f03f4bdf53054b43569fb2d9 site deshusses.ch user pauline.wittwit"
+    )
+    kept = {s.value for s in GlinerDetector(model=fake).detect(text)}
+    assert kept == {"pauline.wittwit"}

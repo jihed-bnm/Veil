@@ -236,3 +236,36 @@ def test_libphone_ignores_ip_addresses():
 
 def test_libphone_rejects_impossible_numbers():
     assert values(LibPhoneDetector(), "ref 0142.08.003.0945 and order 4111111111111112") == []
+
+
+# ---------- fixes from the dev-set error analysis ----------
+
+
+def test_phone_words_rule_out_cards_but_card_words_win():
+    det = CreditCardDetector()
+    assert values(det, "Numéro de téléphone : 667027285212111") == []
+    assert values(det, "Emergency contact: 615528264557577.") == []
+    assert values(det, "contact me, carte 5081730175831079 ok") == ["5081730175831079"]
+
+
+def test_card_never_glued_to_letters():
+    assert values(CreditCardDetector(), "IBAN: CH21783768641337119 | Note") == []
+
+
+def test_more_phone_context_words():
+    det = PhoneDetector()
+    assert values(det, "Mebrhit Molek, joignable au 003-51.683 4618. Envoyez") == [
+        "003-51.683 4618"
+    ]
+    assert values(det, "Reach on 011818880-0281 anytime") == ["011818880-0281"]
+    assert values(det, "CP: 45480. Num: 063.9317-5934. Policy") == ["063.9317-5934"]
+
+
+def test_french_ordinal_birth_dates():
+    assert values(DateOfBirthDetector(), "Date de naissance: mars 22e, 2008.") == ["mars 22e, 2008"]
+
+
+def test_libphone_skips_document_codes():
+    det = LibPhoneDetector()
+    assert values(det, "Legal Document No.: TRANS-201206-7494, Credit") == []
+    assert values(det, "call (415) 555-2671 today") == ["(415) 555-2671"]

@@ -96,12 +96,16 @@ class CreditCardDetector(RegexDetector):
 
     label = "CREDIT_CARD"
     priority = 80
-    pattern = re.compile(r"(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)")
+    # (?<![\dA-Za-z]): a card is never glued to letters ("IBAN: CH2178..." is not a card)
+    pattern = re.compile(r"(?<![\dA-Za-z])(?:\d[ -]?){12,18}\d(?!\d)")
     _card_context = re.compile(
         r"card|carte|cr[ée]dit|payment\s+(?:method|mode)|paiement|visa|mastercard|amex|\bcb\b",
         re.IGNORECASE,
     )
-    _device_context = re.compile(r"imei|serial|s[ée]rie", re.IGNORECASE)
+    # Words that say "this long number is something else": a phone serial, or a phone.
+    _not_card_context = re.compile(
+        r"imei|serial|s[ée]rie|t[ée]l[ée]phone|phone|\btel\b|contact", re.IGNORECASE
+    )
 
     def detect(self, text: str) -> list[Span]:
         spans = []
@@ -110,9 +114,10 @@ class CreditCardDetector(RegexDetector):
             context = _before(text, match.start())
             if not 13 <= len(digits) <= 19 or digits[0] not in "23456":
                 continue
-            if self._device_context.search(context):
-                continue
-            if luhn_valid(digits) or self._card_context.search(context):
+            card_words = self._card_context.search(context)
+            if not card_words and self._not_card_context.search(context):
+                continue  # "Numéro de téléphone : 6670272852..." or "IMEI: ..." passes Luhn too
+            if card_words or luhn_valid(digits):
                 spans.append(
                     Span(match.start(), match.end(), self.label, match.group(0), 1.0, self.name)
                 )
@@ -145,7 +150,8 @@ class PhoneDetector(RegexDetector):
     _loose = re.compile(r"(?<![\w+])\+?\(?\d[\d\s.()-]{6,22}\d(?![\w])")
     _phone_context = re.compile(
         r"(?:t[ée]l[ée]phone|telephonenum|phone|\btel\b|\btél[ée]?|mobile|portable|gsm|fax|"
-        r"whatsapp|call|appel\w*|contact\w*\s+(?:\w+\s+){0,2}(?:au|at|on))"
+        r"whatsapp|call|appel\w*|contact\w*\s+(?:\w+\s+){0,2}(?:au|at|on)|contacts?\s*:?|"
+        r"joignable(?:\s+au)?|reach(?:\s+(?:me|us|out))?(?:\s+(?:on|at|via))?|\bnum\b)"
         # "telephone number 065…", "le numéro de téléphone est 017…"
         r"(?:\s+(?:number|no\.?|n°|numéro|est|is))?\W{0,3}$",
         re.IGNORECASE,
@@ -211,8 +217,8 @@ class DateOfBirthDetector(RegexDetector):
             [
                 r"\b\d{1,2}[/.-]\d{1,2}[/.-](?:\d{4}|\d{2})\b",  # 28/07/1990, 28.07.90
                 r"\b\d{4}-\d{2}-\d{2}(?:T[\d:.]+Z?)?(?!\d)",  # 1990-07-28[T00:00:00]
-                rf"\b\d{{1,2}}(?:st|nd|rd|th|er)?\s+{_MONTHS}\s+\d{{2,4}}\b",  # 3rd December 1989
-                rf"\b{_MONTHS}\s+\d{{1,2}}(?:st|nd|rd|th)?,?\s+\d{{4}}\b",  # December 3, 1989
+                rf"\b\d{{1,2}}(?:st|nd|rd|th|er|e)?\s+{_MONTHS}\s+\d{{2,4}}\b",  # 3rd December 1989
+                rf"\b{_MONTHS}\s+\d{{1,2}}(?:st|nd|rd|th|er|e)?,?\s+\d{{4}}\b",  # mars 22e, 2008
                 rf"\b{_MONTHS}\s*/\s*\d{{2,4}}\b",  # July/92
                 rf"\b{_MONTHS}\s+\d{{4}}\b",  # March 1990
             ]
