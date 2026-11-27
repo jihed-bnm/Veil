@@ -18,6 +18,7 @@ proxy = [
 
 ner = [
     "gliner>=0.2.30",
+    "torch>=2.15",  # direct dependency so [tool.uv.sources] can point it at the CUDA build
     "protobuf>=7.36.2",
 ]
 
@@ -32,6 +33,7 @@ phone = [
 
 train = [
     "gliner>=0.2.30",
+    "torch>=2.15",
     "protobuf>=7.36.2",
     "datasets>=3.0",
     "accelerate>=1.0",
