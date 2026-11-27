@@ -73,6 +73,7 @@ class Report:
     negatives: int = 0
     examples: int = 0
     seconds: float = 0.0
+    latencies_ms: list[float] = field(default_factory=list)  # per example
     # label -> examples of misses / false alarms, for error analysis
     misses: dict[str, list[str]] = field(default_factory=lambda: defaultdict(list))
     false_alarms: dict[str, list[str]] = field(default_factory=lambda: defaultdict(list))
@@ -125,14 +126,13 @@ class Report:
             f"| **All** | **{total.precision:.2f}** | **{total.recall:.2f}** | "
             f"**{total.f1:.2f}** | **{total.tp + total.fn}** |"
         )
-        ms = 1000 * self.seconds / max(self.examples, 1)
         rows += [
             "",
             f"- **Leak rate:** {self.leak_rate:.1%} of PII values not covered at all "
             f"({self.leaked}/{self.gold_total})",
             f"- **False alarms on hard negatives:** {self.false_alarms_on_negatives} "
             f"in {self.negatives} PII-free sentences",
-            f"- **Speed:** {ms:.1f} ms per example ({self.examples} examples)",
+            f"- **Speed:** {latency_summary(self.latencies_ms)} ({self.examples} examples)",
         ]
         if self.out_of_scope:
             rows += [
@@ -149,6 +149,25 @@ class Report:
         return "\n".join(rows)
 
 
+def percentile(values: list[float], q: float) -> float:
+    """Nearest-rank percentile: p95 = the time 95% of requests stay under."""
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    rank = max(1, math.ceil(q / 100 * len(ordered)))
+    return ordered[rank - 1]
+
+
+def latency_summary(latencies_ms: list[float]) -> str:
+    if not latencies_ms:
+        return "n/a"
+    mean = sum(latencies_ms) / len(latencies_ms)
+    return (
+        f"mean {mean:.1f} ms, p50 {percentile(latencies_ms, 50):.1f} ms, "
+        f"p95 {percentile(latencies_ms, 95):.1f} ms per example"
+    )
+
+
 def _context(text: str, start: int, end: int, width: int = 30) -> str:
     """'...text before [[THE SPAN]] text after...' on one line."""
     before = text[max(0, start - width) : start]
@@ -161,10 +180,15 @@ def _overlaps(a_start: int, a_end: int, b_start: int, b_end: int) -> bool:
 
 
 def evaluate(veil: Veil, examples: list[Example]) -> Report:
-    started = time.perf_counter()
-    predictions = [veil.scan(ex.text) for ex in examples]
+    veil.scan("Warm-up: Sarah Martin, sarah@example.com")  # first call pays model/GPU setup
+    predictions, latencies = [], []
+    for ex in examples:
+        started = time.perf_counter()
+        predictions.append(veil.scan(ex.text))
+        latencies.append(1000 * (time.perf_counter() - started))
     report = score(examples, predictions)
-    report.seconds = time.perf_counter() - started
+    report.latencies_ms = latencies
+    report.seconds = sum(latencies) / 1000
     return report
 
 

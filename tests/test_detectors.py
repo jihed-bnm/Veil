@@ -214,3 +214,25 @@ def test_more_birth_date_formats(text, dob):
 )
 def test_phone_context_with_filler_words(text, phone):
     assert values(PhoneDetector(), text) == [phone]
+
+
+# ---------- libphonenumber detector ----------
+
+from veil.detectors.phonelib import LibPhoneDetector  # noqa: E402
+
+
+def test_libphone_finds_real_numbers_across_regions():
+    text = "call 06 12 34 56 78, +216 22 123 456 or (415) 555-2671"
+    assert values(LibPhoneDetector(), text) == [
+        "06 12 34 56 78",
+        "+216 22 123 456",
+        "(415) 555-2671",
+    ]
+
+
+def test_libphone_ignores_ip_addresses():
+    assert values(LibPhoneDetector(), "login from 40.57.159.180 at 03:12") == []
+
+
+def test_libphone_rejects_impossible_numbers():
+    assert values(LibPhoneDetector(), "ref 0142.08.003.0945 and order 4111111111111112") == []

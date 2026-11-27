@@ -46,6 +46,8 @@ client.chat.completions.create(model="llama3.2", messages=[...])
 | `VEIL_NER` | `0` | `1` = also detect names and addresses with GLiNER |
 | `VEIL_NER_MODEL` | `urchade/gliner_multi_pii-v1` | Any GLiNER model |
 | `VEIL_NER_THRESHOLD` | `0.3` | Higher = fewer false alarms, more misses (see below) |
+| `VEIL_NER_THRESHOLDS` | unset | Per-type overrides, e.g. `PERSON=0.4,ADDRESS=0.3` |
+| `VEIL_NER_DEVICE` | `auto` | `auto` uses an NVIDIA GPU when available, else CPU |
 
 **Streaming** (`stream=true`) works too: veil holds back any tail that could be a
 half-received placeholder (`<IB` … `AN_1>`) and releases it once complete.
@@ -94,6 +96,22 @@ Add `--ner` to include GLiNER.
 The leaks are exactly the names and addresses, which regex can't see. That's what `--ner` is for.
 Synthetic data is a regression guard, not a promise: real-world text will score lower.
 
+**Evaluation protocol.** Tuning and reporting use different data, so the reported numbers
+aren't inflated by decisions made while looking at them:
+
+| Set | Source | Size | Used for |
+|---|---|---:|---|
+| dev | ai4privacy `train` split | 2,000 | error analysis, rules, thresholds |
+| test | ai4privacy `validation` split | 5,000 | final numbers only |
+
+The test set automatically excludes the 500 validation rows used during early development.
+
+```bash
+uv run python -m veil.eval --dataset ai4privacy --ner                     # dev
+uv run python -m veil.eval --dataset ai4privacy --sweep 0.1,0.2,0.3,0.4,0.5,0.6   # pick thresholds on dev
+uv run python -m veil.eval --dataset ai4privacy --split test --ner --thresholds ...  # report once
+```
+
 **External benchmark** on [ai4privacy/pii-masking-400k](https://huggingface.co/datasets/ai4privacy/pii-masking-400k)
 (text we didn't write, with many PII types and messy formats):
 
@@ -102,7 +120,8 @@ uv sync --extra ner --extra bench
 uv run python -m veil.eval --dataset ai4privacy --ner --n 500 --lang en,fr
 ```
 
-**Results** (500 EN/FR examples, seed 0, patterns + GLiNER at threshold 0.5, CPU):
+**Development results** (the 500 EN/FR validation examples used *while* building veil, so
+these are optimistic: every fix below was made by looking at them. Held-out test numbers to come):
 
 | Type | Precision | Recall (95% CI) | F1 | Support |
 |---|---:|---:|---:|---:|
@@ -163,6 +182,23 @@ Leak rate (PII not covered at all): **16.2%**. Speed: ~115 ms per example.
 PII types veil doesn't target yet (passwords, ID numbers, dates of birth...) are reported
 separately instead of being silently dropped. Dataset by [AI4Privacy](https://huggingface.co/ai4privacy),
 used for non-commercial evaluation under its license. It's streamed at run time, never redistributed.
+
+## Fine-tuning GLiNER (experimental)
+
+`python -m veil.train` fine-tunes GLiNER on ai4privacy's `train` split for the five types veil asks
+the model for (person, street address, username, date of birth, phone number). The dev rows are
+excluded from training and the test split is never read, so dev/test numbers stay honest.
+
+```bash
+uv sync --extra train --extra bench
+uv run python -m veil.train --dry-run          # data stats only
+uv run python -m veil.train                    # 30k examples, 1 epoch, fits an 8GB GPU
+uv run python -m veil.eval --dataset ai4privacy --ner --ner-model models/veil-gliner-ft
+```
+
+The fine-tuned weights are a derivative of the ai4privacy dataset, whose license requires
+permission for derivative works, so they stay local (`models/` is git-ignored). The code and
+results are published, not the weights.
 
 ## What it detects
 

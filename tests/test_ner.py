@@ -144,3 +144,22 @@ def test_person_with_digits_becomes_username_not_dropped():
 def test_greetings_and_browser_versions_vetoed():
     fake = FakeGliner({"Hey": "person", "Opera/8.10": "username"})
     assert GlinerDetector(model=fake).detect("Hey, utilisateur : Opera/8.10 here") == []
+
+
+def test_per_type_thresholds():
+    fake = FakeGliner({"Sarah Martin": "person", "12 rue de Rivoli": "street address"}, score=0.45)
+    text = "Sarah Martin, 12 rue de Rivoli"
+    both = GlinerDetector(model=fake, threshold=0.4).detect(text)
+    assert {s.label for s in both} == {"PERSON", "ADDRESS"}
+    strict_person = GlinerDetector(model=fake, threshold=0.4, thresholds={"PERSON": 0.5}).detect(
+        text
+    )
+    assert {s.label for s in strict_person} == {"ADDRESS"}
+    loose = GlinerDetector(model=fake, threshold=0.9, thresholds={"ADDRESS": 0.3}).detect(text)
+    assert {s.label for s in loose} == {"ADDRESS"}  # model asked at 0.3, PERSON still cut at 0.9
+
+
+def test_parse_thresholds():
+    from veil.detectors.ner import parse_thresholds
+
+    assert parse_thresholds("person=0.4, ADDRESS=0.25,") == {"PERSON": 0.4, "ADDRESS": 0.25}

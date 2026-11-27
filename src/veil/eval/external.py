@@ -67,13 +67,19 @@ def from_privacy_mask(text: str, mask: Iterable[dict[str, Any]]) -> Example:
     return Example(text, spans)
 
 
-def load_ai4privacy(
-    n: int = 500,
-    seed: int = 0,
-    languages: tuple[str, ...] = ("en", "fr"),
-    split: str = "validation",
-) -> list[Example]:
-    """Stream a random sample without downloading all 400k rows."""
+# The sample we tuned veil on during development (error analysis rounds 1-4 and the
+# first threshold sweep) came from the *validation* split. The test set must never
+# contain those rows, or "held-out" numbers would include data we optimised for.
+_TUNED_SAMPLE = {"split": "validation", "n": 500, "seed": 0, "languages": ("en", "fr")}
+
+SPLITS = {
+    # name: (ai4privacy split, default size)
+    "dev": ("train", 2000),  # every decision is made here: error analysis, thresholds, rules
+    "test": ("validation", 5000),  # final numbers only. Look at it rarely.
+}
+
+
+def _stream(split: str, seed: int, languages: tuple[str, ...]):
     try:
         from datasets import load_dataset
     except ImportError as exc:
@@ -81,5 +87,26 @@ def load_ai4privacy(
 
     stream = load_dataset(DATASET, split=split, streaming=True)
     stream = stream.filter(lambda row: row["language"] in languages)
-    stream = stream.shuffle(seed=seed, buffer_size=10_000)
+    return stream.shuffle(seed=seed, buffer_size=10_000)
+
+
+def _tuned_uids() -> set[int]:
+    t = _TUNED_SAMPLE
+    rows = _stream(t["split"], t["seed"], t["languages"]).take(t["n"])
+    return {row["uid"] for row in rows}
+
+
+def load_ai4privacy(
+    n: int | None = None,
+    seed: int = 0,
+    languages: tuple[str, ...] = ("en", "fr"),
+    split: str = "dev",
+) -> list[Example]:
+    """Stream a random sample of the dev or test set without downloading 400k rows."""
+    hf_split, default_n = SPLITS[split]
+    n = n or default_n
+    stream = _stream(hf_split, seed, languages)
+    if split == "test":
+        excluded = _tuned_uids()
+        stream = stream.filter(lambda row: row["uid"] not in excluded)
     return [from_privacy_mask(row["source_text"], row["privacy_mask"]) for row in stream.take(n)]

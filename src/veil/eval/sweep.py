@@ -35,18 +35,22 @@ class SweepPoint:
 
 def sweep(
     examples: list[Example], thresholds: list[float], ner: GlinerDetector | None = None
-) -> tuple[list[SweepPoint], float]:
+) -> tuple[list[SweepPoint], list[float]]:
     thresholds = sorted(thresholds)
     patterns = default_detectors()
     ner = ner or GlinerDetector()
-    ner.threshold = thresholds[0]
+    ner.threshold, ner.thresholds = thresholds[0], {}  # one run at the lowest cut-off
     ner.load()
+    print(f"NER model running on: {ner.device}")
     priorities = {d.name: d.priority for d in [*patterns, ner]}
 
-    started = time.perf_counter()
-    pattern_spans = [[s for d in patterns for s in d.detect(ex.text)] for ex in examples]
-    ner_spans = [ner.detect(ex.text) for ex in examples]
-    seconds = time.perf_counter() - started
+    ner.detect("Warm-up: Sarah Martin lives at 12 rue de Rivoli")
+    pattern_spans, ner_spans, latencies = [], [], []
+    for ex in examples:
+        started = time.perf_counter()
+        pattern_spans.append([s for d in patterns for s in d.detect(ex.text)])
+        ner_spans.append(ner.detect(ex.text))
+        latencies.append(1000 * (time.perf_counter() - started))
 
     points = []
     for t in thresholds:
@@ -55,7 +59,51 @@ def sweep(
             for p, n in zip(pattern_spans, ner_spans, strict=True)
         ]
         points.append(SweepPoint(t, score(examples, predictions)))
-    return points, seconds / max(len(examples), 1)
+    return points, latencies
+
+
+def recommend(
+    points: list[SweepPoint], min_precision: float = 0.80, labels: tuple[str, ...] = FOCUS
+) -> dict[str, tuple[float, float, float, str]]:
+    """Per type: the threshold with the highest recall whose precision is >= min_precision.
+
+    A privacy tool should catch as much as possible, as long as redactions stay mostly
+    right. If no threshold reaches the precision floor, take the most precise one and say so.
+    Ties on recall go to the higher threshold (same catch, fewer false alarms).
+    Returns label -> (threshold, precision, recall, note).
+    """
+    out = {}
+    for label in labels:
+        rows = [
+            (p.threshold, p.report.per_label[label]) for p in points if label in p.report.per_label
+        ]
+        if not rows:
+            continue
+        ok = [(t, s) for t, s in rows if s.precision >= min_precision]
+        if ok:
+            t, s = max(ok, key=lambda r: (r[1].recall, r[0]))
+            note = f"max recall with precision >= {min_precision:.2f}"
+        else:
+            t, s = max(rows, key=lambda r: (r[1].precision, r[1].recall))
+            note = f"no threshold reaches precision {min_precision:.2f}: most precise"
+        out[label] = (t, s.precision, s.recall, note)
+    return out
+
+
+def recommendation_markdown(rec: dict[str, tuple[float, float, float, str]]) -> str:
+    rows = ["| Type | Threshold | Precision | Recall | Rule |", "|---|---:|---:|---:|---|"]
+    for label, (t, p, r, note) in rec.items():
+        rows.append(f"| {label} | {t:.2f} | {p:.2f} | {r:.2f} | {note} |")
+    spec = ",".join(f"{label}={t:g}" for label, (t, *_rest) in rec.items())
+    rows += [
+        "",
+        f"Apply in the benchmark: `--thresholds {spec}`",
+        f"Apply in the proxy: `VEIL_NER_THRESHOLDS={spec}`",
+        "",
+        "_Each type is tuned on its own here; the fused result can differ slightly because types",
+        "compete for overlapping text. Re-run with `--thresholds` to confirm._",
+    ]
+    return "\n".join(rows)
 
 
 def to_markdown(points: list[SweepPoint]) -> str:

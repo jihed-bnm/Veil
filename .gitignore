@@ -13,3 +13,6 @@ wheels/
 .pytest_cache/
 .ruff_cache/
 .env
+
+# Fine-tuned weights: derivative of ai4privacy, not redistributable without their license
+models/

@@ -68,3 +68,23 @@ def test_markdown_and_plot(tmp_path):
     out = tmp_path / "sweep.png"
     plot(points, str(out))
     assert out.stat().st_size > 10_000
+
+
+def test_recommend_picks_max_recall_above_precision_floor():
+    from veil.eval.sweep import recommend
+
+    points, _ = sweep(
+        EXAMPLES, [0.3, 0.4, 0.5, 0.7], ner=GlinerDetector(model=ScoredFake(ENTITIES))
+    )
+    rec = recommend(points, min_precision=0.8)
+    t, p, r, _ = rec["PERSON"]
+    assert t == 0.4 and p == 1.0 and r == 1.0  # 0.3 lets "Apple" in (precision 0.67)
+    assert rec["ADDRESS"][0] == 0.5  # recall ties at 1.0 up to 0.5: prefer the higher cut-off
+
+
+def test_latency_percentiles():
+    from veil.eval.scorer import latency_summary, percentile
+
+    values = [float(v) for v in range(1, 101)]
+    assert percentile(values, 50) == 50 and percentile(values, 95) == 95
+    assert "p95 95.0 ms" in latency_summary(values)

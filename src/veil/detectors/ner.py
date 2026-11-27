@@ -9,7 +9,9 @@ Install with:  pip install "veil[ner]"
 
 from __future__ import annotations
 
+import json
 import re
+from pathlib import Path
 from typing import Any, Protocol
 
 from veil.detectors.base import Detector
@@ -107,6 +109,33 @@ def relabel(label: str, value: str) -> str:
 _EDGE_JUNK = re.compile(r"^[\s,.;:!?\"'()]+|[\s,.;:!?\"'()]+$")
 
 
+def labels_for(model_name: str) -> dict[str, str]:
+    """Prompts to ask the model. A model fine-tuned by `python -m veil.train` ships a
+    veil_labels.json with the exact prompts it was trained on; use those."""
+    path = Path(model_name) / "veil_labels.json"
+    if path.is_file():
+        return json.loads(path.read_text())
+    return DEFAULT_LABELS
+
+
+def parse_thresholds(spec: str) -> dict[str, float]:
+    """'PERSON=0.4,ADDRESS=0.3' -> {'PERSON': 0.4, 'ADDRESS': 0.3}"""
+    out = {}
+    for part in filter(None, (p.strip() for p in spec.split(","))):
+        label, _, value = part.partition("=")
+        out[label.strip().upper()] = float(value)
+    return out
+
+
+def resolve_device(device: str) -> str:
+    """'auto' -> 'cuda' when an NVIDIA GPU and a CUDA build of torch are present."""
+    if device != "auto":
+        return device
+    import torch
+
+    return "cuda" if torch.cuda.is_available() else "cpu"
+
+
 class GlinerDetector(Detector):
     priority = 20  # below validated patterns: if regex is sure it's an email, regex wins
     label = "PERSON"  # primary label; this detector emits several (see `labels`)
@@ -117,10 +146,14 @@ class GlinerDetector(Detector):
         labels: dict[str, str] | None = None,
         threshold: float = 0.3,
         model: EntityModel | None = None,
+        device: str = "auto",  # "auto" = GPU if available, else CPU; or "cuda" / "cpu"
+        thresholds: dict[str, float] | None = None,  # per veil label, e.g. {"PERSON": 0.4}
     ) -> None:
         self.model_name = model_name
-        self.labels = labels or DEFAULT_LABELS
-        self.threshold = threshold
+        self.labels = labels or labels_for(model_name)
+        self.threshold = threshold  # default for labels without their own cut-off
+        self.thresholds = dict(thresholds or {})
+        self.device = device
         self._model = model
 
     def load(self) -> EntityModel:
@@ -130,17 +163,24 @@ class GlinerDetector(Detector):
                 from gliner import GLiNER
             except ImportError as exc:
                 raise ImportError('Name detection needs: pip install "veil[ner]"') from exc
-            self._model = GLiNER.from_pretrained(self.model_name)
+            model = GLiNER.from_pretrained(self.model_name)
+            self.device = resolve_device(self.device)
+            self._model = model.to(self.device)
         return self._model
+
+    def cutoff(self, label: str) -> float:
+        return self.thresholds.get(label, self.threshold)
 
     def detect(self, text: str) -> list[Span]:
         if not text.strip():
             return []
         model = self.load()
         prompts = list(self.labels)
+        # Ask the model at the lowest cut-off in use, then apply each label's own.
+        lowest = min([self.threshold, *self.thresholds.values()])
         spans = []
         for offset, chunk in chunk_text(text):
-            for ent in model.predict_entities(chunk, prompts, threshold=self.threshold):
+            for ent in model.predict_entities(chunk, prompts, threshold=lowest):
                 label = self.labels.get(ent["label"])
                 if label is None:
                     continue
@@ -152,7 +192,7 @@ class GlinerDetector(Detector):
                 if not value:
                     continue
                 label = relabel(label, value)
-                if not plausible(label, value):
+                if not plausible(label, value) or float(ent["score"]) < self.cutoff(label):
                     continue
                 start += lead
                 spans.append(

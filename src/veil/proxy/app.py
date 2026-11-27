@@ -25,6 +25,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from veil import Vault, Veil
 from veil.detectors import GlinerDetector, default_detectors
+from veil.detectors.ner import parse_thresholds
 from veil.proxy.settings import Settings
 from veil.streaming import StreamRestorer
 
@@ -64,7 +65,14 @@ def create_app(
     if veil is None:
         detectors = default_detectors()
         if settings.ner:
-            detectors.append(GlinerDetector(settings.ner_model, threshold=settings.ner_threshold))
+            detectors.append(
+                GlinerDetector(
+                    settings.ner_model,
+                    threshold=settings.ner_threshold,
+                    device=settings.ner_device,
+                    thresholds=parse_thresholds(settings.ner_thresholds),
+                )
+            )
         veil = Veil(detectors)
 
     @asynccontextmanager
@@ -74,6 +82,7 @@ def create_app(
             if isinstance(detector, GlinerDetector):
                 log.info("loading NER model %s ...", detector.model_name)
                 await run_in_threadpool(detector.load)
+                log.info("NER model ready on %s", detector.device)
         # One shared HTTP client: reuses connections instead of opening one per request.
         async with httpx.AsyncClient(
             base_url=settings.upstream_url,

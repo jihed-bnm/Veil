@@ -123,3 +123,25 @@ def test_lone_building_number_is_out_of_scope_but_with_street_is_address():
         True,
         "225 Pines Road",
     )
+
+
+def test_test_split_excludes_the_tuned_sample(monkeypatch):
+    import veil.eval.external as ext
+
+    class FakeStream(list):
+        def filter(self, fn):
+            return FakeStream(r for r in self if fn(r))
+
+        def take(self, n):
+            return self[:n]
+
+    rows = [
+        {"uid": i, "source_text": f"row {i}", "privacy_mask": [], "language": "en"}
+        for i in range(10)
+    ]
+    monkeypatch.setattr(ext, "_stream", lambda split, seed, langs: FakeStream(rows))
+    monkeypatch.setattr(ext, "_tuned_uids", lambda: {0, 1, 2})
+    test = ext.load_ai4privacy(n=5, split="test")
+    assert [e.text for e in test] == ["row 3", "row 4", "row 5", "row 6", "row 7"]
+    dev = ext.load_ai4privacy(n=3, split="dev")
+    assert [e.text for e in dev] == ["row 0", "row 1", "row 2"]

@@ -24,6 +24,17 @@ ner = [
 bench = [
     "datasets>=3.0",
     "matplotlib>=3.8",
+    "phonenumbers>=8.13",
+]
+phone = [
+    "phonenumbers>=9.0.44",
+]
+
+train = [
+    "gliner>=0.2.30",
+    "protobuf>=7.36.2",
+    "datasets>=3.0",
+    "accelerate>=1.0",
 ]
 
 [project.scripts]
@@ -54,3 +65,13 @@ ignore = ["SIM905"]  # word lists read better as one string split on spaces
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 filterwarnings = ["ignore:Using `httpx` with"]
+
+# GPU build of torch (for GLiNER) on Windows/Linux with NVIDIA drivers supporting CUDA 13.2+.
+# Falls back fine on machines without a GPU: veil picks the device at runtime.
+[tool.uv.sources]
+torch = [{ index = "pytorch-cu132", marker = "sys_platform == 'win32' or sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cu132"
+url = "https://download.pytorch.org/whl/cu132"
+explicit = true
