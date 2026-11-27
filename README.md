@@ -45,7 +45,7 @@ client.chat.completions.create(model="llama3.2", messages=[...])
 | `VEIL_TIMEOUT_SECONDS` | `120` | Upstream timeout |
 | `VEIL_NER` | `0` | `1` = also detect names and addresses with GLiNER |
 | `VEIL_NER_MODEL` | `urchade/gliner_multi_pii-v1` | Any GLiNER model |
-| `VEIL_NER_THRESHOLD` | `0.5` | Higher = fewer false alarms, more misses |
+| `VEIL_NER_THRESHOLD` | `0.3` | Higher = fewer false alarms, more misses (see below) |
 
 **Streaming** (`stream=true`) works too: veil holds back any tail that could be a
 half-received placeholder (`<IB` … `AN_1>`) and releases it once complete.
@@ -126,6 +126,30 @@ Leak rate (PII not covered at all): **16.2%**. Speed: ~115 ms per example.
 | 2 | Added usernames and dates of birth (scope grew to 687 values, so F1 reset to 0.79) | new types in the score |
 | 3 | The model called `valer1967` a person and a "no digits in names" rule threw it away: relabel instead of drop | username recall 0.19 → 0.58 |
 | 4 | `né(e) le`, ISO timestamps, "telephone number 065…", "Hey" as a name | F1 0.84, leaks 16.2% |
+
+**Choosing GLiNER's threshold** (`--sweep 0.2,0.3,0.4,0.5,0.6,0.7 --plot ...`):
+
+![Threshold sweep](benchmarks/threshold_sweep.png)
+
+| Threshold | Precision | Recall | F1 | Leak rate | PERSON P / R |
+|---:|---:|---:|---:|---:|---:|
+| 0.20 | 0.807 | 0.836 | 0.821 | 14.1% | 0.71 / 0.96 |
+| **0.30 (default)** | **0.821** | **0.827** | **0.824** | **15.1%** | **0.73 / 0.95** |
+| 0.40 | 0.838 | 0.822 | 0.830 | 15.6% | 0.76 / 0.94 |
+| 0.50 | 0.856 | 0.817 | 0.836 | 16.2% | 0.78 / 0.93 |
+| 0.60 | 0.869 | 0.809 | 0.838 | 16.9% | 0.80 / 0.93 |
+| 0.70 | 0.881 | 0.795 | 0.836 | 18.3% | 0.82 / 0.92 |
+
+- **F1 barely moves** (0.821 to 0.838), so "best F1" isn't a meaningful way to choose here.
+  Note the chart's axes are zoomed: the whole curve spans ~4 points of precision and recall.
+- What does move is the tradeoff: going from 0.7 to 0.2 lowers the leak rate by ~4 points
+  and costs ~7 points of precision.
+- **veil uses 0.3:** a privacy tool should prefer an extra redaction over a leaked name, but 0.2
+  sits at the edge of the tested range, and choosing an endpoint is risky.
+- Differences of 1-2 points between neighbouring thresholds are within sampling noise at
+  687 values. Only the overall trend is reliable.
+- The threshold is **not the lever for the remaining ~15% of leaks**: even at 0.2 they stay above
+  14%. Those come from pattern gaps (usernames, dates of birth, phone formats), not from the cut-off.
 
 **Design choices visible in the numbers:**
 - Dates of birth are redacted only when the text says so ("DOB", "né le", "born"). Redacting every

@@ -30,6 +30,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 
 from veil import Veil
+from veil.entities import Span
 from veil.eval.dataset import Example
 
 
@@ -77,6 +78,14 @@ class Report:
     false_alarms: dict[str, list[str]] = field(default_factory=lambda: defaultdict(list))
     # out-of-scope types: label -> [covered, total]
     out_of_scope: dict[str, list[int]] = field(default_factory=lambda: defaultdict(lambda: [0, 0]))
+
+    @property
+    def total(self) -> LabelScore:
+        return LabelScore(
+            sum(s.tp for s in self.per_label.values()),
+            sum(s.fp for s in self.per_label.values()),
+            sum(s.fn for s in self.per_label.values()),
+        )
 
     @property
     def leak_rate(self) -> float:
@@ -152,10 +161,18 @@ def _overlaps(a_start: int, a_end: int, b_start: int, b_end: int) -> bool:
 
 
 def evaluate(veil: Veil, examples: list[Example]) -> Report:
-    report = Report(examples=len(examples))
     started = time.perf_counter()
-    for ex in examples:
-        predicted = veil.scan(ex.text)
+    predictions = [veil.scan(ex.text) for ex in examples]
+    report = score(examples, predictions)
+    report.seconds = time.perf_counter() - started
+    return report
+
+
+def score(examples: list[Example], predictions: list[list[Span]]) -> Report:
+    """Compare predictions with gold labels. Separate from detection, so the same
+    predictions can be re-scored many ways (e.g. at several thresholds)."""
+    report = Report(examples=len(examples))
+    for ex, predicted in zip(examples, predictions, strict=True):
         if not ex.spans:
             report.negatives += 1
             report.false_alarms_on_negatives += len(predicted)
@@ -196,5 +213,4 @@ def evaluate(veil: Veil, examples: list[Example]) -> Report:
             if i not in matched_pred and i not in excused:
                 report.per_label[p.label].fp += 1
                 report.false_alarms[p.label].append(_context(ex.text, p.start, p.end))
-    report.seconds = time.perf_counter() - started
     return report

@@ -23,6 +23,7 @@ ner = [
 
 bench = [
     "datasets>=3.0",
+    "matplotlib>=3.8",
 ]
 
 [project.scripts]
@@ -36,6 +37,7 @@ build-backend = "uv_build"
 dev = [
     "fastapi>=0.165.0",
     "httpx>=0.29.0",
+    "matplotlib>=3.11.2",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
     "ruff>=0.17.6",

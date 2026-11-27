@@ -6,7 +6,7 @@ VEIL_UPSTREAM_API_KEY  key for the upstream; if unset, the client's own
 VEIL_TIMEOUT_SECONDS   upstream timeout (default 120; local models can be slow)
 VEIL_NER               1 to also detect names/addresses with GLiNER (needs veil[ner])
 VEIL_NER_MODEL         GLiNER model id (default urchade/gliner_multi_pii-v1)
-VEIL_NER_THRESHOLD     confidence cut-off, 0-1 (default 0.5)
+VEIL_NER_THRESHOLD     confidence cut-off, 0-1 (default 0.3, chosen by benchmark)
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ class Settings:
     timeout_seconds: float = 120.0
     ner: bool = False
     ner_model: str = "urchade/gliner_multi_pii-v1"
-    ner_threshold: float = 0.5
+    ner_threshold: float = 0.3
 
     @classmethod
     def from_env(cls) -> Settings:

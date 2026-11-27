@@ -115,7 +115,7 @@ class GlinerDetector(Detector):
         self,
         model_name: str = DEFAULT_MODEL,
         labels: dict[str, str] | None = None,
-        threshold: float = 0.5,
+        threshold: float = 0.3,
         model: EntityModel | None = None,
     ) -> None:
         self.model_name = model_name
