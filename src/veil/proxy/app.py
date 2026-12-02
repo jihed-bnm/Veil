@@ -71,6 +71,7 @@ def create_app(
                     threshold=settings.ner_threshold,
                     device=settings.ner_device,
                     thresholds=parse_thresholds(settings.ner_thresholds),
+                    dob_needs_context=settings.dob_needs_context,
                 )
             )
         veil = Veil(detectors)

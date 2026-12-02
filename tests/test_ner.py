@@ -182,3 +182,20 @@ def test_titles_placeholders_wallets_and_domains_vetoed():
     )
     kept = {s.value for s in GlinerDetector(model=fake).detect(text)}
     assert kept == {"pauline.wittwit"}
+
+
+def test_model_phone_vetoed_after_imei_or_inside_code():
+    fake = FakeGliner({"251333166604307": "phone number", "201701-9436": "phone number"})
+    det = GlinerDetector(model=fake, labels={"phone number": "PHONE"})
+    text = "IMEI du téléphone : 251333166604307. Student Account, NUM-201701-9436, ok"
+    assert det.detect(text) == []
+
+
+def test_dob_context_option():
+    fake = FakeGliner({"26/03/1999": "date of birth", "08/12/1939": "date of birth"})
+    labels = {"date of birth": "DATE_OF_BIRTH"}
+    text = "Rapport. Date: 26/03/1999. Patient né(e) le 08/12/1939."
+    loose = GlinerDetector(model=fake, labels=labels).detect(text)
+    strict = GlinerDetector(model=fake, labels=labels, dob_needs_context=True).detect(text)
+    assert {s.value for s in loose} == {"26/03/1999", "08/12/1939"}
+    assert {s.value for s in strict} == {"08/12/1939"}

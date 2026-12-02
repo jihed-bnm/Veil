@@ -102,6 +102,12 @@ def plausible(label: str, value: str) -> bool:
     return True
 
 
+_IMEI = re.compile(r"imei|serial|s[ée]rie", re.IGNORECASE)
+_BIRTH = re.compile(
+    r"birth|\bdob\b|d\.o\.b|\bborn\b|birthday|n[ée](?:e|\(e\))?\s+le|naissance|anniversaire",
+    re.IGNORECASE,
+)
+
 _HANDLE_SHAPE = re.compile(r"[A-Za-z][\w.]*\d[\w.]*|[\w.]*\d[\w.]*[A-Za-z][\w.]*")
 
 
@@ -156,11 +162,16 @@ class GlinerDetector(Detector):
         model: EntityModel | None = None,
         device: str = "auto",  # "auto" = GPU if available, else CPU; or "cuda" / "cpu"
         thresholds: dict[str, float] | None = None,  # per veil label, e.g. {"PERSON": 0.4}
+        dob_needs_context: bool = False,
     ) -> None:
         self.model_name = model_name
         self.labels = labels or labels_for(model_name)
         self.threshold = threshold  # default for labels without their own cut-off
         self.thresholds = dict(thresholds or {})
+        # A model trained on ai4privacy tags almost any date as a date of birth (the dataset
+        # labels many ordinary dates that way). With this on, its DATE_OF_BIRTH spans are
+        # kept only when the text says "born" / "DOB" / "né le" nearby, like the regex.
+        self.dob_needs_context = dob_needs_context
         self.device = device
         self._model = model
 
@@ -178,6 +189,15 @@ class GlinerDetector(Detector):
 
     def cutoff(self, label: str) -> float:
         return self.thresholds.get(label, self.threshold)
+
+    def _context_ok(self, text: str, start: int, label: str) -> bool:
+        before = text[max(0, start - 35) : start]
+        # "IMEI du téléphone : 2513…" is a device serial; "NUM-2017…" is a code.
+        if label == "PHONE" and (_IMEI.search(before) or re.search(r"[A-Za-z]-$", before)):
+            return False
+        if label == "DATE_OF_BIRTH" and self.dob_needs_context:
+            return bool(_BIRTH.search(before))
+        return True
 
     def detect(self, text: str) -> list[Span]:
         if not text.strip():
@@ -203,6 +223,8 @@ class GlinerDetector(Detector):
                 if not plausible(label, value) or float(ent["score"]) < self.cutoff(label):
                     continue
                 start += lead
+                if not self._context_ok(text, start, label):
+                    continue
                 spans.append(
                     Span(start, start + len(value), label, value, float(ent["score"]), self.name)
                 )

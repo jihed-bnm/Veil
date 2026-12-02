@@ -97,14 +97,17 @@ class CreditCardDetector(RegexDetector):
     label = "CREDIT_CARD"
     priority = 80
     # (?<![\dA-Za-z]): a card is never glued to letters ("IBAN: CH2178..." is not a card)
-    pattern = re.compile(r"(?<![\dA-Za-z])(?:\d[ -]?){12,18}\d(?!\d)")
+    pattern = re.compile(r"(?<![\dA-Za-z+])(?:\d[ -]?){12,18}\d(?!\d)")
     _card_context = re.compile(
-        r"card|carte|cr[ée]dit|payment\s+(?:method|mode)|paiement|visa|mastercard|amex|\bcb\b",
+        r"card|carte|cr[ée]dit|pay(?:ment|able|ing|s)?\b|paiement|billing|factur\w*|"
+        r"r[èe]glement|visa|mastercard|amex|\bcb\b",
         re.IGNORECASE,
     )
     # Words that say "this long number is something else": a phone serial, or a phone.
     _not_card_context = re.compile(
-        r"imei|serial|s[ée]rie|t[ée]l[ée]phone|phone|\btel\b|contact", re.IGNORECASE
+        r"imei|serial|s[ée]rie|t[ée]l[ée]phone|phone|\btel\b|contact|urgen|emergency|"
+        r"reach|appel",
+        re.IGNORECASE,
     )
 
     def detect(self, text: str) -> list[Span]:
@@ -112,9 +115,11 @@ class CreditCardDetector(RegexDetector):
         for match in self.pattern.finditer(text):
             digits = _digits(match.group(0))
             context = _before(text, match.start())
-            if not 13 <= len(digits) <= 19 or digits[0] not in "23456":
+            if not 13 <= len(digits) <= 19:
                 continue
             card_words = self._card_context.search(context)
+            if not card_words and digits[0] not in "23456":
+                continue  # no card words: require a real card prefix
             if not card_words and self._not_card_context.search(context):
                 continue  # "Numéro de téléphone : 6670272852..." or "IMEI: ..." passes Luhn too
             if card_words or luhn_valid(digits):

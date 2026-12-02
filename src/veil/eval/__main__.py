@@ -50,14 +50,19 @@ def build_detectors(args: argparse.Namespace) -> tuple[list, str]:
     if args.ner:
         per_type = parse_thresholds(args.thresholds) if args.thresholds else {}
         ner = GlinerDetector(
-            args.ner_model, threshold=args.threshold, device=args.device, thresholds=per_type
+            args.ner_model,
+            threshold=args.threshold,
+            device=args.device,
+            thresholds=per_type,
+            dob_needs_context=args.dob_context,
         )
         print("Loading NER model (downloads ~1GB the first time, then loads from cache)...")
         ner.load()
         print(f"NER model running on: {ner.device}")
         detectors.append(ner)
         cut = f"threshold {args.threshold}" + (f", per type {args.thresholds}" if per_type else "")
-        parts.append(f"GLiNER {args.ner_model} ({cut}, {ner.device})")
+        dob = ", DOB needs context" if args.dob_context else ""
+        parts.append(f"GLiNER {args.ner_model} ({cut}{dob}, {ner.device})")
     return detectors, " + ".join(parts)
 
 
@@ -86,6 +91,11 @@ def main() -> None:
     )
     parser.add_argument(
         "--phonelib", action="store_true", help="add the libphonenumber phone detector"
+    )
+    parser.add_argument(
+        "--dob-context",
+        action="store_true",
+        help="keep the model's dates of birth only next to birth words",
     )
     parser.add_argument(
         "--phone-regions", default="FR,US,GB", help="with --phonelib: regions to try"

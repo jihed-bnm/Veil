@@ -72,6 +72,21 @@ def to_gliner_example(
     return {"tokenized_text": [w for w, _, _ in words], "ner": ner}
 
 
+def truncate(example: dict[str, Any], max_words: int) -> dict[str, Any]:
+    """Cut a training row to max_words, dropping entities that would be cut.
+
+    GLiNER scores every possible span, so memory grows quickly with row length.
+    A few very long rows can push an 8GB GPU over its limit.
+    """
+    words = example["tokenized_text"]
+    if len(words) <= max_words:
+        return example
+    return {
+        "tokenized_text": words[:max_words],
+        "ner": [e for e in example["ner"] if e[1] < max_words],
+    }
+
+
 def training_rows(
     stream: Iterable[dict[str, Any]],
     excluded_uids: set[int],

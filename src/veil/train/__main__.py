@@ -25,7 +25,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from veil.detectors.ner import DEFAULT_MODEL
-from veil.train.data import DEFAULT_TRAIN_LABELS, dev_uids, to_gliner_example, training_rows
+from veil.train.data import (
+    DEFAULT_TRAIN_LABELS,
+    dev_uids,
+    to_gliner_example,
+    training_rows,
+    truncate,
+)
 
 
 def main() -> None:
@@ -36,8 +42,9 @@ def main() -> None:
     p.add_argument("--epochs", type=float, default=1.0)
     p.add_argument("--lr", type=float, default=5e-6, help="learning rate for the encoder")
     p.add_argument("--others-lr", type=float, default=1e-5, help="learning rate for GLiNER heads")
-    p.add_argument("--batch", type=int, default=8, help="per-step batch (lower if out of memory)")
-    p.add_argument("--grad-accum", type=int, default=2, help="steps per optimizer update")
+    p.add_argument("--batch", type=int, default=4, help="per-step batch (lower if out of memory)")
+    p.add_argument("--grad-accum", type=int, default=4, help="steps per optimizer update")
+    p.add_argument("--max-words", type=int, default=256, help="cut longer rows (bounds GPU memory)")
     p.add_argument("--lang", default="en,fr")
     p.add_argument("--seed", type=int, default=1, help="sampling seed (dev uses 0)")
     p.add_argument("--eval-frac", type=float, default=0.02, help="share kept aside for eval loss")
@@ -56,7 +63,7 @@ def main() -> None:
     stream = _stream("train", args.seed, langs)  # never 'validation': that's the test set
     started = time.perf_counter()
     examples = [
-        to_gliner_example(row["source_text"], row["privacy_mask"])
+        truncate(to_gliner_example(row["source_text"], row["privacy_mask"]), args.max_words)
         for row in training_rows(stream, excluded, args.n)
     ]
     print(f"  converted {len(examples)} rows in {time.perf_counter() - started:.0f}s")
@@ -90,6 +97,10 @@ def main() -> None:
     steps_per_epoch = max(1, len(train_set) // (args.batch * args.grad_accum))
     max_steps = int(steps_per_epoch * args.epochs)
     print(f"\nTraining on {device} (bf16={bf16}): {max_steps} optimizer steps.")
+    if device == "cuda":
+        total = torch.cuda.get_device_properties(0).total_memory / 2**30
+        print(f"GPU memory: {total:.1f} GB. If a step takes more than ~2 s, memory is spilling")
+        print("into system RAM (Task Manager > GPU > Shared memory): lower --batch.")
 
     training_args = model.create_training_args(  # defined on the loaded model class
         output_dir=str(Path(args.out) / "checkpoints"),
@@ -135,6 +146,7 @@ def main() -> None:
                 "others_lr": args.others_lr,
                 "batch": args.batch,
                 "grad_accum": args.grad_accum,
+                "max_words": args.max_words,
                 "seed": args.seed,
                 "device": device,
                 "bf16": bf16,

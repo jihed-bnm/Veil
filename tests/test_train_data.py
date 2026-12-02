@@ -57,3 +57,13 @@ def test_finetuned_model_folder_brings_its_own_labels(tmp_path):
     assert labels_for(str(tmp_path)) == {"person": "PERSON", "phone number": "PHONE"}
     assert GlinerDetector(str(tmp_path), model=object()).labels["phone number"] == "PHONE"
     assert "username" in labels_for("urchade/gliner_multi_pii-v1")  # hub id: default prompts
+
+
+def test_truncate_drops_entities_past_the_cut():
+    from veil.train.data import truncate
+
+    ex = {"tokenized_text": list("abcdefgh"), "ner": [[0, 1, "person"], [5, 6, "username"]]}
+    cut = truncate(ex, 6)
+    assert cut["tokenized_text"] == list("abcdef")
+    assert cut["ner"] == [[0, 1, "person"]]  # the username ends at word 6: cut off
+    assert truncate(ex, 100) is ex

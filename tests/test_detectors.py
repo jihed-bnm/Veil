@@ -269,3 +269,25 @@ def test_libphone_skips_document_codes():
     det = LibPhoneDetector()
     assert values(det, "Legal Document No.: TRANS-201206-7494, Credit") == []
     assert values(det, "call (415) 555-2671 today") == ["(415) 555-2671"]
+
+
+# ---------- fixes from the fine-tuned model's error analysis ----------
+
+
+@pytest.mark.parametrize(
+    "text, card",
+    [
+        ("Pay fees (534630.35) using 4657020665824525. For help", "4657020665824525"),
+        ("billing via 8112377714806304. Secure", "8112377714806304"),
+        ("Numéro de carte de crédit: 8234628925334548 (Expiration", "8234628925334548"),
+    ],
+)
+def test_payment_words_count_as_card_context(text, card):
+    assert values(CreditCardDetector(), text) == [card]
+
+
+def test_emergency_numbers_and_plus_prefixed_numbers_are_not_cards():
+    det = CreditCardDetector()
+    assert values(det, "appelez au numéro d'urgence : 326138468084376. ") == []
+    assert values(det, "contact : +381 517 982 2251. Impact") == []
+    assert values(det, "reach the advisor at 448466402186327.") == []
