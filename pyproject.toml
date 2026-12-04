@@ -1,13 +1,13 @@
 [project]
 name = "veil"
-version = "0.3.0"
+version = "0.4.0"
 description = "Keep personal data out of LLM prompts and put it back in the answers. GDPR-friendly redaction for OpenAI-compatible APIs."
 readme = "README.md"
 license = "MIT"
 authors = [{ name = "Jihed", email = "you@example.com" }]
 requires-python = ">=3.12"
 dependencies = []
-keywords = ["llm", "pii", "gdpr", "privacy", "redaction", "openai", "proxy"]
+keywords = ["llm", "pii", "gdpr", "privacy", "redaction", "openai", "proxy", "langchain", "mcp"]
 
 [project.optional-dependencies]
 proxy = [
@@ -31,6 +31,14 @@ bench = [
 phone = [
     "phonenumbers>=9.0.44",
 ]
+langchain = [
+    "langchain-core>=1.0",
+    "phonenumbers>=9.0.44",
+]
+mcp = [
+    "mcp>=2.3",
+    "phonenumbers>=9.0.44",
+]
 
 train = [
     "gliner>=0.2.30",
@@ -42,6 +50,7 @@ train = [
 
 [project.scripts]
 veil-proxy = "veil.proxy:main"
+veil-mcp = "veil.mcp_server:main"
 
 [build-system]
 requires = ["uv_build>=0.11.32,<0.12.0"]

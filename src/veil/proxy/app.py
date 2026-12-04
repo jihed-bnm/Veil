@@ -24,9 +24,8 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from veil import Vault, Veil
-from veil.detectors import GlinerDetector, default_detectors
-from veil.detectors.ner import parse_thresholds
-from veil.proxy.settings import Settings
+from veil.config import Settings, build_detectors
+from veil.detectors import GlinerDetector
 from veil.streaming import StreamRestorer
 
 log = logging.getLogger("veil.proxy")
@@ -63,22 +62,7 @@ def create_app(
 ) -> FastAPI:
     settings = settings or Settings.from_env()
     if veil is None:
-        detectors = default_detectors()
-        regions = tuple(r.strip().upper() for r in settings.phone_regions.split(",") if r.strip())
-        if regions:
-            from veil.detectors.phonelib import LibPhoneDetector
-
-            detectors.append(LibPhoneDetector(regions))
-        if settings.ner:
-            detectors.append(
-                GlinerDetector(
-                    settings.ner_model,
-                    threshold=settings.ner_threshold,
-                    device=settings.ner_device,
-                    thresholds=parse_thresholds(settings.ner_thresholds),
-                    dob_needs_context=settings.dob_needs_context,
-                )
-            )
+        detectors = build_detectors(settings)
         veil = Veil(detectors)
 
     @asynccontextmanager
@@ -98,7 +82,7 @@ def create_app(
             app.state.client = client
             yield
 
-    app = FastAPI(title="veil", version="0.3.0", lifespan=lifespan)
+    app = FastAPI(title="veil", version="0.4.0", lifespan=lifespan)
 
     def upstream_headers(request: Request) -> dict[str, str]:
         headers = {k: v for k, v in request.headers.items() if k.lower() not in HOP_HEADERS}

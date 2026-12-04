@@ -2,6 +2,10 @@
 
 **Keep personal data out of LLM prompts, and put it back in the answers.**
 
+Use it as a Python library, an OpenAI-compatible proxy, a LangChain chat model, or an MCP
+server for Claude and other agents. Measured on 5,000 held-out texts: 0.92 F1, about 6%
+of personal values missed ([results](#results)).
+
 ```python
 from veil import Veil
 
@@ -71,6 +75,76 @@ docker run -p 8080:8080 veil      # reaches Ollama on your host via host.docker.
 ```
 
 **Try it:** `uv run python examples/demo.py` shows what you sent, what the model saw, and what came back.
+
+## Use it with LangChain
+
+Wrap any chat model. It stays a normal LangChain model: chains, `.stream()`, async and
+tools all work, and your tools receive the real values in their arguments.
+
+```bash
+uv sync --extra langchain
+```
+
+```python
+from langchain_openai import ChatOpenAI
+from veil.integrations.langchain import VeilChatModel
+
+llm = VeilChatModel(llm=ChatOpenAI(model="gpt-4o-mini"))
+llm.invoke("Draft a refund note for sarah.martin@gmail.com, IBAN FR76 3000 6000 0112 3456 7890 189")
+# OpenAI received "<EMAIL_1>" and "<IBAN_1>"; the answer you get has the real values back.
+
+agent_llm = llm.bind_tools([send_email])   # tool calls arrive with real values restored
+```
+
+Detection follows the same `VEIL_*` environment variables as the proxy, or pass your own:
+`VeilChatModel(llm=..., veil=Veil([...]))`.
+
+## Use it from Claude, Cursor or any MCP client
+
+The MCP server lets an AI agent work on files full of personal data **without ever seeing
+that data**. The agent reads files through veil and gets placeholders. It writes its
+results through veil, and the real values only land in the file on your disk.
+
+```
+customers.txt  --read_file_redacted-->   agent sees "<PERSON_1> <EMAIL_1> wants a refund"
+agent drafts:  "Dear <PERSON_1>, your refund..."
+               --write_file_restored-->  reply.txt: "Dear Sarah Martin, your refund..."
+```
+
+| Tool | What it does |
+|---|---|
+| `read_file_redacted` | Reads a text file, returns it with personal data replaced |
+| `write_file_restored` | Writes text to a file with the real values put back (returns counts only) |
+| `redact_text` | Redacts text, e.g. before sending it to another tool or service |
+| `list_placeholders` | Lists the placeholders in a session, never the values |
+
+The tools can only touch files inside `--root`, and won't overwrite a file unless asked.
+Placeholders stay consistent across files in the same session.
+
+```bash
+uv sync --extra mcp --extra ner
+```
+
+**Claude Desktop** (`claude_desktop_config.json`), Windows example:
+
+```json
+{
+  "mcpServers": {
+    "veil": {
+      "command": "uv",
+      "args": ["--directory", "C:\\path\\to\\veil", "run", "veil-mcp",
+               "--root", "C:\\Users\\you\\Documents\\customers"],
+      "env": { "VEIL_NER": "1" }
+    }
+  }
+}
+```
+
+**Claude Code:** `claude mcp add veil -- uv --directory /path/to/veil run veil-mcp --root ./data`
+
+Honest scope: this protects data the agent reads *through veil*. If the agent also has a
+plain file-reading tool, it can still open the original file. Give it veil instead, not
+alongside.
 
 ## Results
 
@@ -209,7 +283,7 @@ the training script lets you build the better model yourself.
   narrow idea of an address.
 - **Dates of birth without context are kept visible** by design (see the audit above).
 - Partial names: "Sarah Martin" and later "Sarah" alone get different placeholders.
-- Streamed **tool-call arguments** are not restored yet (non-streamed ones are).
+- Streamed **tool-call arguments** are not restored yet, in the proxy or in LangChain (non-streamed ones are).
 - Small local models sometimes paraphrase placeholders away. Restore can't bring back what the model didn't write.
 
 ## Design choices
@@ -228,7 +302,7 @@ the training script lets you build the better model yourself.
 - [x] v0.2: OpenAI-compatible proxy (FastAPI), PII-free logs, Docker
 - [x] v0.3: name/address detection (GLiNER), streaming, evaluation benchmark
 - [x] fine-tuning pipeline, held-out test results
-- [ ] v0.4: LangChain integration, MCP server
+- [x] v0.4: LangChain integration, MCP server
 
 ## Development
 
