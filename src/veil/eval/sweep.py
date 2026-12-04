@@ -1,16 +1,7 @@
-"""Threshold sweep: how should GLiNER's confidence cut-off be set?
+"""GLiNER threshold sweep.
 
-Every model prediction comes with a confidence score. The threshold decides which
-ones we trust:
-- low threshold  -> catch more PII (recall up), but more junk (precision down)
-- high threshold -> fewer false alarms, but more leaks
-
-Instead of guessing "0.5", we measure every option and choose with data.
-
-The trick: run the model ONCE at the lowest threshold, keep every span with its
-score, then re-filter for each higher threshold. GLiNER picks non-overlapping
-spans greedily by score, so "spans >= t from the low run" is exactly what a run at
-threshold t would return. Same answer, a fraction of the compute.
+Runs the model once at the lowest threshold and re-filters by score for each higher
+one. GLiNER selects spans greedily by score, so this matches separate runs exactly.
 """
 
 from __future__ import annotations
@@ -24,8 +15,7 @@ from veil.entities import Span
 from veil.eval.dataset import Example
 from veil.eval.scorer import Report, score
 
-# The labels the threshold actually affects: everything the model can emit. The
-# fine-tuned model also predicts phones and dates of birth, so those are tuned too.
+# Every label the model can emit (the fine-tuned model adds phones and dates of birth).
 FOCUS = ("PERSON", "ADDRESS", "USERNAME", "PHONE", "DATE_OF_BIRTH")
 
 

@@ -25,3 +25,4 @@ examples/mcp_demo/*
 !examples/mcp_demo/customer_emails.txt
 !examples/mcp_demo/add_to_claude_desktop.py
 !examples/mcp_demo/check_server.py
+docs/veil-demo.mp4

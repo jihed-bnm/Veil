@@ -1,15 +1,7 @@
-"""Phone numbers via libphonenumber (Google's phone metadata, Python port).
+"""Phone detection validated against real numbering plans (libphonenumber).
 
-Our regex PhoneDetector knows a few formats. libphonenumber knows the real numbering
-plan of every country: which lengths and prefixes exist, so "(415) 555-2671" is
-valid in the US and "0142.08.003.0945" is valid nowhere.
-
-Numbers written without a country code (06 12 34 56 78) are ambiguous, so they are
-parsed against a list of likely regions. Each extra region catches more but also
-risks more false alarms (Tunisia uses 8-digit numbers, so many 8-digit IDs look
-valid there). That's a tradeoff to measure, not assume.
-
-Install with:  pip install "veil[phone]"
+Local-format numbers are parsed against a list of regions; each extra region adds
+recall and false alarms. Needs `veil[phone]`.
 """
 
 from __future__ import annotations

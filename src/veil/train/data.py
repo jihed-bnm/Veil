@@ -1,19 +1,11 @@
-"""Turn ai4privacy rows into GLiNER training examples.
+"""Convert ai4privacy rows into GLiNER training examples.
 
-GLiNER doesn't train on character offsets. It wants the text split into words
-and each entity given as [first_word, last_word, label], with the last word
-INCLUDED. So "Hi Sarah Martin!" becomes:
+GLiNER trains on word tokens with inclusive word-index spans:
+"Hi Sarah Martin!" -> tokens ["Hi", "Sarah", "Martin", "!"], ner [[1, 2, "person"]].
+Labels are the same prompts the detector uses at inference.
 
-    tokenized_text: ["Hi", "Sarah", "Martin", "!"]
-    ner:            [[1, 2, "person"]]
-
-The labels are the plain-English prompts veil asks the model for at inference
-time ("person", "street address"...). Training and inference must use the
-exact same words, or the fine-tuned knowledge never gets used.
-
-Leakage guards (the whole point of the dev/test protocol):
-- the test set lives in ai4privacy's `validation` split: training never reads it;
-- the dev set is a sample of the `train` split: those rows are excluded here.
+Leakage guards: the test set (`validation` split) is never read, and dev rows
+sampled from `train` are excluded.
 """
 
 from __future__ import annotations

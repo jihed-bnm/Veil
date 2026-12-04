@@ -1,8 +1,7 @@
-"""The vault: the notebook that remembers which placeholder stands for which value.
+"""Placeholder <-> value mapping for one conversation.
 
-One vault per conversation/request. It guarantees consistency: the same person
-or email always gets the same placeholder, even if it's written differently
-("06 12 34 56 78" and "0612345678" are the same phone number).
+Values are normalized before lookup, so "06 12 34 56 78" and "+33 6 12 34 56 78"
+share one placeholder.
 """
 
 from __future__ import annotations
@@ -18,7 +17,7 @@ def normalize(label: str, value: str) -> str:
     if label in {"PHONE", "IBAN", "CREDIT_CARD"}:
         compact = re.sub(r"[\s.-]", "", value).upper()
         if label == "PHONE":
-            # +33 6… / 0033 6… / 06… are all the same French number
+            # +33 6... / 0033 6... / 06... are the same French number
             compact = re.sub(r"^(?:\+33|0033)", "0", compact)
             compact = re.sub(r"^00", "+", compact)
         return compact
@@ -37,7 +36,7 @@ class Vault:
             self._counters[label] += 1
             placeholder = f"<{label}_{self._counters[label]}>"
             self._by_key[key] = placeholder
-            self._originals[placeholder] = value  # keep the first spelling we saw
+            self._originals[placeholder] = value  # restore uses the first spelling seen
         return self._by_key[key]
 
     def original(self, placeholder: str) -> str | None:

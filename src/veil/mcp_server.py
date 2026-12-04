@@ -1,21 +1,10 @@
-"""MCP server: let an AI agent work on files with personal data it never sees.
+"""MCP server: agents read and write files through veil and only ever see placeholders.
 
-The usual problem: you ask Claude (or any agent) to "draft replies to these customer
-emails", and every name, email and IBAN in them goes to the model provider. With this
-server the agent reads files through veil instead:
+    customers.txt --read_file_redacted--> agent sees <PERSON_1>, <EMAIL_1>
+    agent's draft --write_file_restored--> reply.txt gets the real values
 
-    customers.txt  --read_file_redacted-->  agent sees <PERSON_1>, <EMAIL_1>
-    agent writes a draft using the placeholders
-    draft          --write_file_restored-->  reply.txt contains the real values
-
-The real values only ever exist on your disk and in this local process. The agent
-reasons about "<PERSON_1>" the same way it would about "Sarah Martin".
-
-Run it (stdio, for Claude Desktop, Claude Code, Cursor...):
-    uv run veil-mcp --root C:\\Users\\you\\Documents\\customers
-
-Tools only touch files inside --root. Detection is configured with the same VEIL_*
-environment variables as the proxy (VEIL_NER=1 for names and addresses).
+Run with `veil-mcp --root <folder>` (stdio). Tools only touch files inside the
+root. Detection uses the same VEIL_* variables as the proxy.
 """
 
 from __future__ import annotations
@@ -56,9 +45,9 @@ class VeilTools:
         self.sessions: dict[str, Vault] = {}
 
     def _redact(self, text: str, session: str) -> str:
-        # The first call loads the NER model (10-30 s). Nothing is loaded at startup, so
-        # the client's handshake is answered at once. Stray library prints during loading
-        # can't corrupt the protocol: the MCP SDK diverts fd 1 to stderr while serving.
+        # The first call loads the NER model (10-60 s), so startup stays instant and the
+        # client's 30 s connect timeout is never at risk. The MCP SDK diverts fd 1 to
+        # stderr while serving, so library output during loading can't hit the protocol.
         return self.veil.redact(text, self._vault(session)).text
 
     def _vault(self, session: str) -> Vault:

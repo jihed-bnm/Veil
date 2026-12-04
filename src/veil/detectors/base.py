@@ -1,9 +1,4 @@
-"""The contract every detector follows.
-
-A detector takes text and returns the spans of personal data it found.
-Pattern detectors (regex) and ML detectors (NER, added later) both follow
-this same interface, so the engine doesn't care how a span was found.
-"""
+"""Detector interface shared by the regex and model-based detectors."""
 
 from __future__ import annotations
 
@@ -16,8 +11,8 @@ from veil.entities import Span
 
 class Detector(ABC):
     label: str
-    # When two detectors claim overlapping text, the higher priority wins.
-    # Validated patterns (IBAN with checksum) should beat looser ones (generic phone).
+    # Overlapping claims go to the higher priority: checksum-validated patterns
+    # (IBAN) outrank looser ones (generic phone).
     priority: int = 0
 
     @abstractmethod
@@ -29,11 +24,7 @@ class Detector(ABC):
 
 
 class RegexDetector(Detector):
-    """A detector built from a regex plus an optional validation step.
-
-    The regex finds *candidates*; `validate` rejects false alarms
-    (e.g. a 16-digit number that fails the credit-card checksum).
-    """
+    """Regex for candidates, `validate` to reject lookalikes (e.g. a failed checksum)."""
 
     pattern: re.Pattern[str]
 

@@ -1,13 +1,7 @@
-"""External benchmark: ai4privacy/pii-masking-400k (Hugging Face).
+"""ai4privacy/pii-masking-400k as an external benchmark (needs `veil[bench]`).
 
-Text we didn't write: multilingual, messy formats, many PII types. Scoring on
-someone else's labels is far more credible than scoring on our own templates.
-
-License: the AI4Privacy dataset license allows non-commercial and research use
-with credit, and forbids redistribution. So we download it at run time and never
-commit it to this repo. Commercial use needs AI4Privacy's permission.
-
-Install with:  pip install "veil[bench]"
+The dataset license allows non-commercial use with credit and forbids
+redistribution, so it's streamed at run time and never stored in the repo.
 """
 
 from __future__ import annotations
@@ -67,9 +61,8 @@ def from_privacy_mask(text: str, mask: Iterable[dict[str, Any]]) -> Example:
     return Example(text, spans)
 
 
-# The sample we tuned veil on during development (error analysis rounds 1-4 and the
-# first threshold sweep) came from the *validation* split. The test set must never
-# contain those rows, or "held-out" numbers would include data we optimised for.
+# Early development (error analysis rounds 1-4, first threshold sweep) used a sample
+# of the validation split. The test set excludes those rows to stay truly held out.
 _TUNED_SAMPLE = {"split": "validation", "n": 500, "seed": 0, "languages": ("en", "fr")}
 
 SPLITS = {

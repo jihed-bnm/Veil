@@ -1,25 +1,10 @@
-"""Score a Veil configuration against labeled examples.
+"""Score detectors against labeled examples.
 
-Three numbers matter, per data type:
-- precision: of what we redacted, how much was really PII?  (low = over-redaction,
-  answers get broken)
-- recall: of the real PII, how much did we catch?  (low = privacy leaks)
-- F1: the balance of the two
-
-Plus one privacy-first number:
-- leak rate: share of real PII values that no detector covered at all,
-  even with the wrong label. For a privacy tool this matters most:
-  calling an IBAN a "PHONE" is a labeling bug; missing it is a data leak.
-
-A prediction counts as correct if it overlaps a gold span with the same label
-("partial match"). Exact boundaries matter less here than coverage.
-
-Recall comes with a 95% Wilson confidence interval: with 21 examples, "1.00"
-really means "somewhere between ~0.85 and 1.00". Small samples, wide ranges.
-
-Gold spans marked out-of-scope (PII types veil doesn't target yet, like
-passwords or ID numbers) are kept out of the main table, and predictions that
-land on them aren't counted as false alarms. Their coverage is reported apart.
+A prediction is correct if it overlaps a gold span with the same label. Beyond
+per-label precision/recall/F1, the leak rate counts gold values no detector
+covered at all: a mislabeled IBAN is a labeling bug, a missed one is a leak.
+Recall carries a 95% Wilson interval. Out-of-scope gold types (passwords, ID
+numbers) are reported separately and never counted as false alarms.
 """
 
 from __future__ import annotations

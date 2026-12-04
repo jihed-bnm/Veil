@@ -1,17 +1,11 @@
 """Fine-tune GLiNER on ai4privacy's train split.
 
-    uv run python -m veil.train --dry-run              # convert data + print stats, no training
+    uv run python -m veil.train --dry-run              # data stats only
     uv run python -m veil.train                        # 30k examples, 1 epoch, ~8GB GPU
-    uv run python -m veil.train --n 60000 --epochs 2   # bigger run once the first one helps
-
-Then evaluate on dev, side by side with the original model:
-
     uv run python -m veil.eval --dataset ai4privacy --ner --ner-model models/veil-gliner-ft
 
-License: ai4privacy allows non-commercial use with credit and requires a separate
-license for derivative works. A model trained on it is a derivative work, so the
-weights stay local (models/ is git-ignored). Publish code and results, not weights,
-unless AI4Privacy agrees.
+The weights are a derivative of ai4privacy, whose license requires permission
+for derivative works, so they stay local (models/ is git-ignored).
 """
 
 from __future__ import annotations

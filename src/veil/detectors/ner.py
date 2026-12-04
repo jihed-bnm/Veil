@@ -1,10 +1,7 @@
-"""ML detector for personal data with no fixed shape: names, addresses.
+"""GLiNER-based detection for PII without a fixed shape (names, addresses, usernames).
 
-Regex can't find "Sarah Martin": there's no pattern, only context. GLiNER is a
-small model (~1GB) trained to find entities of *any type you describe in
-words*, so we just ask it for "person" and "street address". It runs on CPU.
-
-Install with:  pip install "veil[ner]"
+Model output goes through rule-based vetoes (pronouns tagged as names, wallet
+addresses, document codes) found during error analysis. Needs `veil[ner]`.
 """
 
 from __future__ import annotations
@@ -15,11 +12,12 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from veil.detectors.base import Detector
+from veil.detectors.patterns import BIRTH_CONTEXT
 from veil.entities import Span
 
 DEFAULT_MODEL = "urchade/gliner_multi_pii-v1"  # multilingual, PII-focused (handles French)
 
-# What we ask the model for -> the placeholder label veil uses.
+# Model prompt -> veil label.
 DEFAULT_LABELS = {
     "person": "PERSON",
     "street address": "ADDRESS",
@@ -36,11 +34,9 @@ class EntityModel(Protocol):
 
 
 def chunk_text(text: str, max_chars: int = 800) -> list[tuple[int, str]]:
-    """Split text into pieces the model can read, remembering where each starts.
+    """Split text into (offset, chunk) pairs at sentence ends or whitespace.
 
-    GLiNER only sees ~384 tokens at once; past that it silently ignores the rest.
-    We cut at sentence ends (or whitespace) so a name is never sliced in half,
-    and keep each chunk's offset so spans map back to the original text.
+    GLiNER silently ignores input past ~384 tokens, so long texts must be chunked.
     """
     if len(text) <= max_chars:
         return [(0, text)]
@@ -53,7 +49,7 @@ def chunk_text(text: str, max_chars: int = 800) -> list[tuple[int, str]]:
             cut = max(
                 window.rfind(". "), window.rfind("\n"), window.rfind("! "), window.rfind("? ")
             )
-            if cut < max_chars // 2:  # no sentence end in a sensible place: cut at a space
+            if cut < max_chars // 2:  # no usable sentence end: cut at a space
                 cut = window.rfind(" ")
             if cut > 0:
                 end = start + cut + 1
@@ -79,7 +75,7 @@ _MAC = re.compile(r"(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}", re.IGNORECASE)
 
 
 def plausible(label: str, value: str) -> bool:
-    """Cheap sanity checks on model output. Models guess; rules veto obvious nonsense."""
+    """Reject model output that can't be this label."""
     words = value.split()
     if "[" in value or "]" in value or _CRYPTO.fullmatch(value):
         return False  # "[STREET_21]" placeholders, "0xdd70e5..." wallet addresses
@@ -88,7 +84,7 @@ def plausible(label: str, value: str) -> bool:
             return False
         return not all(w.strip(".").casefold() in _NOT_NAMES for w in words)
     if label == "USERNAME":
-        # one token, and not a plain dictionary-looking word ("admin" is fine to keep visible)
+        # one token with a digit, dot or underscore: plain words ("admin") stay visible
         if "/" in value:  # "Opera/8.10" is a browser version, not a user
             return False
         if _DOMAIN.fullmatch(value):  # "deshusses.ch" is a website
@@ -103,18 +99,12 @@ def plausible(label: str, value: str) -> bool:
 
 
 _IMEI = re.compile(r"imei|serial|s[ée]rie", re.IGNORECASE)
-_BIRTH = re.compile(
-    r"birth|\bdob\b|d\.o\.b|\bborn\b|birthday|n[ée](?:e|\(e\))?\s+le|naissance|anniversaire",
-    re.IGNORECASE,
-)
 
 _HANDLE_SHAPE = re.compile(r"[A-Za-z][\w.]*\d[\w.]*|[\w.]*\d[\w.]*[A-Za-z][\w.]*")
 
 
 def relabel(label: str, value: str) -> str:
-    """The model often calls a username like 'valer1967' a 'person' (it does name
-    someone). Names don't contain digits, but usernames do: fix the label instead
-    of throwing the catch away."""
+    """Relabel digit-bearing 'person' spans ('valer1967') as USERNAME instead of dropping them."""
     if label == "PERSON" and " " not in value and _HANDLE_SHAPE.fullmatch(value):
         return "USERNAME"
     return label
@@ -124,8 +114,7 @@ _EDGE_JUNK = re.compile(r"^[\s,.;:!?\"'()]+|[\s,.;:!?\"'()]+$")
 
 
 def labels_for(model_name: str) -> dict[str, str]:
-    """Prompts to ask the model. A model fine-tuned by `python -m veil.train` ships a
-    veil_labels.json with the exact prompts it was trained on; use those."""
+    """Prompts for the model: the veil_labels.json saved by `veil.train`, else the defaults."""
     path = Path(model_name) / "veil_labels.json"
     if path.is_file():
         return json.loads(path.read_text())
@@ -168,9 +157,8 @@ class GlinerDetector(Detector):
         self.labels = labels or labels_for(model_name)
         self.threshold = threshold  # default for labels without their own cut-off
         self.thresholds = dict(thresholds or {})
-        # A model trained on ai4privacy tags almost any date as a date of birth (the dataset
-        # labels many ordinary dates that way). With this on, its DATE_OF_BIRTH spans are
-        # kept only when the text says "born" / "DOB" / "né le" nearby, like the regex.
+        # ai4privacy labels many ordinary dates as dates of birth, and a model trained on it
+        # learns that. With this on, DATE_OF_BIRTH needs a birth word nearby, like the regex.
         self.dob_needs_context = dob_needs_context
         self.device = device
         self._model = model
@@ -196,7 +184,7 @@ class GlinerDetector(Detector):
         if label == "PHONE" and (_IMEI.search(before) or re.search(r"[A-Za-z]-$", before)):
             return False
         if label == "DATE_OF_BIRTH" and self.dob_needs_context:
-            return bool(_BIRTH.search(before))
+            return bool(BIRTH_CONTEXT.search(before))
         return True
 
     def detect(self, text: str) -> list[Span]:
@@ -213,7 +201,7 @@ class GlinerDetector(Detector):
                 if label is None:
                     continue
                 start, end = offset + ent["start"], offset + ent["end"]
-                # Models often grab a trailing comma or quote: trim it.
+                # Trim punctuation the model includes at span edges.
                 raw = text[start:end]
                 lead = len(raw) - len(raw.lstrip(" ,.;:!?\"'()"))
                 value = _EDGE_JUNK.sub("", raw)

@@ -1,4 +1,4 @@
-"""veil — keep personal data out of LLM prompts, put it back in the answers."""
+"""veil: keep personal data out of LLM prompts and put it back in the answers."""
 
 from veil.engine import RedactionResult, Veil
 from veil.entities import Span

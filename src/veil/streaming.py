@@ -1,14 +1,7 @@
-"""Restoring placeholders in a streamed answer.
+"""Restore placeholders in a streamed answer.
 
-With stream=true the model sends its answer in small pieces:
-
-    "Your refund to "  "<IB"  "AN_1"  "> is on its way"
-
-If we restored each piece on its own, "<IB" and "AN_1" would never match and the
-user would see the raw placeholder. So we hold back any tail that *could* be the
-start of a placeholder, wait for the next piece, and only release text once we
-know it's complete. The user sees a tiny delay (a few characters), never a
-broken placeholder.
+Chunks can split a placeholder ("<IB" + "AN_1>"), so any tail that could still
+become one is held back until the next chunk completes or rules it out.
 """
 
 from __future__ import annotations

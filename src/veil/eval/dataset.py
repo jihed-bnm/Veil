@@ -1,13 +1,7 @@
-"""A synthetic, labeled benchmark dataset.
+"""Synthetic EN/FR/TN benchmark with known gold spans and hard negatives.
 
-Each example is a sentence with personal data planted at known positions, so we
-know the right answer ("gold spans") and can score detectors against it.
-It mixes English, French and Tunisian contexts, and includes *hard negatives*:
-sentences with things that look like PII but aren't (invalid IBANs, order
-numbers, version strings, company and city names). Those catch over-redaction.
-
-Synthetic data is a starting point, not the final word: real messy text will
-score lower. The benchmark is for comparing detectors and catching regressions.
+Hard negatives (invalid IBANs, order numbers, versions, city and brand names)
+catch over-redaction. It's a fast regression suite, not a quality claim.
 """
 
 from __future__ import annotations

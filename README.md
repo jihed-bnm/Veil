@@ -126,6 +126,7 @@ agent drafts:  "Dear <PERSON_1>, your refund..."
 | `list_placeholders` | Lists the placeholders in a session, never the values |
 
 The tools can only touch files inside `--root`, and won't overwrite a file unless asked.
+The first tool call loads the name model (10–60 s on a cold start); later calls are instant.
 Placeholders stay consistent across files in the same session.
 
 ```bash

@@ -17,7 +17,7 @@ class Span:
     label: str  # e.g. "EMAIL", "PHONE", "IBAN"
     value: str
     score: float = 1.0  # confidence: 1.0 for validated patterns, lower for ML guesses
-    source: str = ""  # which detector found it (useful for debugging and evaluation)
+    source: str = ""  # detector name
 
     def __len__(self) -> int:
         return self.end - self.start

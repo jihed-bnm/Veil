@@ -1,19 +1,13 @@
-"""LangChain adapter: wrap any chat model so personal data never reaches it.
+"""LangChain chat model wrapper: messages are redacted before the wrapped model sees them.
 
     from langchain_openai import ChatOpenAI
     from veil.integrations.langchain import VeilChatModel
 
     llm = VeilChatModel(llm=ChatOpenAI(model="gpt-4o-mini"))
     llm.invoke("Write to sarah.martin@gmail.com about her refund")
-    # ChatOpenAI received "Write to <EMAIL_1> about her refund";
-    # you get the answer with the real email put back.
 
-It's a regular LangChain chat model, so it works in chains, with `.stream()`, and with
-tools: `llm.bind_tools([...])` keeps the protection, and the arguments of the model's
-tool calls are restored, so your tools receive the real values.
-
-Every call gets its own vault. Within one call, the whole conversation shares it, so a
-person named in message 1 and in message 5 gets the same placeholder.
+Works with chains, streaming and `bind_tools`; tool-call arguments are restored so
+tools receive real values. One vault per call, shared by all its messages.
 """
 
 from __future__ import annotations
@@ -84,8 +78,6 @@ class VeilChatModel(BaseChatModel):
     def _llm_type(self) -> str:
         return "veil"
 
-    # ---------- message transforms ----------
-
     def _redact(self, messages: Sequence[BaseMessage], vault: Vault) -> list[BaseMessage]:
         def red(text: str) -> str:
             return self.veil.redact(text, vault).text
@@ -114,8 +106,6 @@ class VeilChatModel(BaseChatModel):
         if not isinstance(restored, AIMessage):
             restored = AIMessage(content=restored.content)
         return restored
-
-    # ---------- LangChain hooks ----------
 
     def _generate(
         self,

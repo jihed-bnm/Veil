@@ -1,4 +1,4 @@
-"""The engine: ties detectors, vault, redaction and restoration together."""
+"""Redaction and restoration: detectors find spans, the vault assigns placeholders."""
 
 from __future__ import annotations
 
@@ -44,20 +44,15 @@ class Veil:
         self.detectors = list(detectors) if detectors is not None else default_detectors()
         self._priorities = {d.name: d.priority for d in self.detectors}
 
-    # ---------- detection ----------
-
     def scan(self, text: str) -> list[Span]:
         """Find personal data without changing anything."""
         found = [span for d in self.detectors for span in d.detect(text)]
         return resolve_overlaps(found, self._priorities)
 
-    # ---------- redaction ----------
-
     def redact(self, text: str, vault: Vault | None = None) -> RedactionResult:
         vault = vault if vault is not None else Vault()
         spans = self.scan(text)
-        # Spans are sorted left-to-right, so numbering reads naturally (<EMAIL_1> first).
-        # Build the output in one pass: untouched text, placeholder, untouched text, ...
+        # Spans come sorted left to right, so <EMAIL_1> is the first email in the text.
         parts: list[str] = []
         cursor = 0
         for span in spans:
@@ -87,14 +82,12 @@ class Veil:
                         part["text"] = self.redact(part.get("text", ""), vault).text
         return redacted, vault
 
-    # ---------- restoration ----------
-
     def restore(self, text: str, vault: Vault) -> str:
         """Put real values back. Forgiving about how the model rewrote placeholders.
 
         LLMs sometimes write `<email_1>`, `[EMAIL_1]`, `<EMAIL 1>` or bare `EMAIL_1`.
-        We only accept variants whose label+number actually exist in the vault,
-        so ordinary text like "step 1" is never touched.
+        Only variants whose label and number exist in the vault are replaced, so
+        ordinary text like "step 1" is never touched.
         """
         if not len(vault):
             return text

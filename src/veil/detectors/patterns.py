@@ -1,9 +1,4 @@
-"""Pattern detectors: personal data with a fixed shape.
-
-Each one is a regex to find candidates, plus (where possible) a math check
-to throw out lookalikes. The checks are what separate this from a naive
-"find all long numbers" approach.
-"""
+"""Regex detectors for PII with a fixed shape, validated by checksums or context."""
 
 from __future__ import annotations
 
@@ -15,7 +10,7 @@ from veil.entities import Span
 
 
 def _before(text: str, start: int, width: int = 40) -> str:
-    """The few words just before a match: used to read context like 'IMEI:' or 'carte'."""
+    """Text just before a match, for context checks ('IMEI:', 'carte')."""
     return text[max(0, start - width) : start]
 
 
@@ -24,11 +19,7 @@ def _digits(value: str) -> str:
 
 
 def luhn_valid(number: str) -> bool:
-    """Luhn checksum, used by every major card network.
-
-    Double every second digit from the right, subtract 9 if > 9, sum everything:
-    a real card number always gives a multiple of 10.
-    """
+    """Luhn checksum (all major card networks)."""
     digits = [int(d) for d in number]
     total = 0
     for i, d in enumerate(reversed(digits)):
@@ -41,11 +32,7 @@ def luhn_valid(number: str) -> bool:
 
 
 def iban_valid(iban: str) -> bool:
-    """ISO 13616 mod-97 check.
-
-    Move the first 4 chars to the end, turn letters into numbers (A=10 … Z=35),
-    and the result mod 97 must equal 1.
-    """
+    """ISO 13616 mod-97 check."""
     compact = iban.replace(" ", "").upper()
     if not 15 <= len(compact) <= 34:
         return False
@@ -84,14 +71,11 @@ class IbanDetector(RegexDetector):
 
 
 class CreditCardDetector(RegexDetector):
-    """Card numbers: a valid checksum OR a clear card context.
+    """Card numbers: a valid Luhn checksum, or card/payment words just before.
 
-    - Real cards start with 2-6 (Mastercard 2/5, Amex/Diners/JCB 3, Visa 4, Discover 6).
-      That alone removes most random long numbers.
-    - IMEIs (phone serial numbers) are 15 digits AND pass Luhn too, so a nearby
-      "IMEI" means it's not a card.
-    - A number that fails Luhn but sits right after "card" / "carte" / "payment
-      method" is still redacted: for a privacy tool, a typo'd card is still a card.
+    Without card words, the number must also start with 2-6 (real card networks) and
+    not follow phone or IMEI words (IMEIs pass Luhn too). With card words, a failed
+    checksum is still redacted: a mistyped card number is still a card number.
     """
 
     label = "CREDIT_CARD"
@@ -201,6 +185,12 @@ class IpAddressDetector(RegexDetector):
         return True
 
 
+# Words that mark a date as a birth date. Shared with the NER detector.
+BIRTH_CONTEXT = re.compile(
+    r"birth|\bdob\b|d\.o\.b|\bborn\b|birthday|n[ée](?:e|\(e\))?\s+le|naissance|anniversaire",
+    re.IGNORECASE,
+)
+
 _MONTHS = (
     r"(?:jan(?:uary|vier)?|feb(?:ruary)?|f[ée]v(?:rier)?|mar(?:ch|s)?|apr(?:il)?|avr(?:il)?|"
     r"may|mai|june?|juin|july?|juil(?:let)?|aug(?:ust)?|ao[uû]t|sep(?:t(?:ember)?|tembre)?|"
@@ -230,10 +220,7 @@ class DateOfBirthDetector(RegexDetector):
         ),
         re.IGNORECASE,
     )
-    _birth_context = re.compile(
-        r"birth|\bdob\b|d\.o\.b|\bborn\b|birthday|n[ée](?:e|\(e\))?\s+le|naissance|anniversaire",
-        re.IGNORECASE,
-    )
+    _birth_context = BIRTH_CONTEXT
 
     def detect(self, text: str) -> list[Span]:
         return [
