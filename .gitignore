@@ -20,3 +20,8 @@ models/
 # Audit sheets quote ai4privacy rows: the license forbids redistributing them
 audit*.txt
 audit*.md
+# Files Claude writes during the demo
+examples/mcp_demo/*
+!examples/mcp_demo/customer_emails.txt
+!examples/mcp_demo/add_to_claude_desktop.py
+!examples/mcp_demo/check_server.py

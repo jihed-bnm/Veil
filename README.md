@@ -140,7 +140,20 @@ uv sync --extra mcp --extra ner
 }
 ```
 
-**Claude Code:** `claude mcp add veil -- uv --directory /path/to/veil run veil-mcp --root ./data`
+**Claude Code:**
+```bash
+claude mcp add veil -e VEIL_NER=1 -- uv --directory /path/to/veil run veil-mcp --root /path/to/data
+```
+
+**On Windows, skip `uv run`** and point the client at the virtualenv's Python directly. Through
+`uv run`, the stdio connection can stall until the client's 30-second timeout:
+```cmd
+claude mcp add veil -e VEIL_NER=1 -- C:\path\to\veil\.venv\Scripts\python.exe -m veil.mcp_server --root C:\path\to\data
+```
+The same applies to Claude Desktop: use that `python.exe` path as `"command"`.
+
+`uv run python examples/mcp_demo/check_server.py` starts the server like a client does and
+times each step, if you need to debug a connection.
 
 Honest scope: this protects data the agent reads *through veil*. If the agent also has a
 plain file-reading tool, it can still open the original file. Give it veil instead, not
