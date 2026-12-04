@@ -48,6 +48,8 @@ client.chat.completions.create(model="llama3.2", messages=[...])
 | `VEIL_NER_THRESHOLD` | `0.3` | Higher = fewer false alarms, more misses (see below) |
 | `VEIL_NER_THRESHOLDS` | unset | Per-type overrides, e.g. `PERSON=0.4,ADDRESS=0.3` |
 | `VEIL_NER_DEVICE` | `auto` | `auto` uses an NVIDIA GPU when available, else CPU |
+| `VEIL_DOB_CONTEXT` | `1` | `1` = dates of birth only redacted next to birth words; `0` = trust the model |
+| `VEIL_PHONE_REGIONS` | `FR,US,GB` | Regions for local-format phone numbers (libphonenumber). Add `TN` for Tunisia |
 
 **Streaming** (`stream=true`) works too: veil holds back any tail that could be a
 half-received placeholder (`<IB` … `AN_1>`) and releases it once complete.
@@ -70,135 +72,119 @@ docker run -p 8080:8080 veil      # reaches Ollama on your host via host.docker.
 
 **Try it:** `uv run python examples/demo.py` shows what you sent, what the model saw, and what came back.
 
-## Benchmark
+## Results
 
-`uv run python -m veil.eval` scores detectors on 300 synthetic EN/FR/TN sentences,
-including hard negatives (invalid IBANs, order numbers, version strings, brand and city names).
-Add `--ner` to include GLiNER.
+Measured once on **5,000 held-out English and French texts** from
+[ai4privacy/pii-masking-400k](https://huggingface.co/datasets/ai4privacy/pii-masking-400k)
+(the `validation` split), after all tuning was finished on a separate dev set.
+Rules + libphonenumber + GLiNER, dates of birth only redacted next to birth words.
 
-**Patterns only:**
+| | Original GLiNER (default) | Fine-tuned GLiNER |
+|---|---:|---:|
+| **Leak rate** (PII not covered at all) | 12.5% | **9.3%** |
+| **Estimated real leak rate** (see the audit below) | ~9% | **~6%** (5.7–6.4%) |
+| Precision | 0.81 | **0.94** |
+| Recall | 0.85 | **0.91** |
+| F1 | 0.83 | **0.92** |
+| Speed, p50 / p95 (RTX 4060) | 110 / 130 ms | **76 / 120 ms** |
 
-| Type | Precision | Recall | F1 | Support |
+Per type, fine-tuned model:
+
+| Type | Precision | Recall (95% CI) | F1 | Support |
 |---|---:|---:|---:|---:|
-| ADDRESS | 1.00 | 0.00 | 0.00 | 69 |
-| CREDIT_CARD | 1.00 | 1.00 | 1.00 | 36 |
-| EMAIL | 1.00 | 1.00 | 1.00 | 148 |
-| IBAN | 1.00 | 1.00 | 1.00 | 38 |
-| IP_ADDRESS | 1.00 | 1.00 | 1.00 | 21 |
-| PERSON | 1.00 | 0.00 | 0.00 | 180 |
-| PHONE | 1.00 | 1.00 | 1.00 | 78 |
-| **All** | **1.00** | **0.56** | **0.72** | **570** |
+| EMAIL | 1.00 | 1.00 (1.00-1.00) | 1.00 | 899 |
+| PERSON | 0.95 | 0.98 (0.98-0.99) | 0.97 | 2600 |
+| PHONE | 0.89 | 1.00 (0.99-1.00) | 0.94 | 747 |
+| USERNAME | 0.97 | 0.85 (0.82-0.87) | 0.91 | 971 |
+| ADDRESS | 0.90 | 0.80 (0.77-0.83) | 0.85 | 644 |
+| CREDIT_CARD | 0.84 | 0.78 (0.73-0.83) | 0.81 | 265 |
+| DATE_OF_BIRTH | 0.95 | 0.57 (0.53-0.61) | 0.71 | 587 |
+| **All** | **0.94** | **0.91** | **0.92** | **6713** |
 
-- **Leak rate:** 43.7% of PII values not covered at all (249/570)
-- **False alarms on hard negatives:** 0 in 59 PII-free sentences
-- **Speed:** 0.0 ms per example (300 examples)
+**The goal was under 5% leaks. veil gets to about 6%.** Emails and phones meet the stricter
+under-2% bar for high-severity types; credit cards (22% missed) do not.
 
-The leaks are exactly the names and addresses, which regex can't see. That's what `--ner` is for.
-Synthetic data is a regression guard, not a promise: real-world text will score lower.
+### Why "estimated real leak rate"
 
-**Evaluation protocol.** Tuning and reporting use different data, so the reported numbers
-aren't inflated by decisions made while looking at them:
+Most of the remaining "leaks" are dates the dataset labels as dates of birth. veil only
+redacts a date when the text says it's a birth date ("born", "DOB", "né le"), because
+redacting every date breaks answers ("the invoice is due 31/12/2026").
+
+So I read 40 of these "missed dates of birth" by hand. **Only 4 were plausibly real birth
+dates.** The rest were deadlines, report dates and contract dates ("Motion déposée le…",
+"Review date", "Agreement Date") that the dataset labels as dates of birth. With the
+redact-every-date policy the measured leak rate drops, but only by scoring well on that
+label noise while breaking real answers. Applying the audited 10% to the ~250 date "misses"
+gives the ~6% estimate (range from the audit's uncertainty).
+
+### Real-text check
+
+The benchmark rows are synthetic and share one style, so `examples/real_text_check.py`
+runs 12 messages written like real prompts: support replies, a medical note, SQL, build
+logs, a contract, French and English, Tunisian and French phone formats, plus words that
+must survive (deadlines, versions, invoice IDs, "Paris", "Apple").
+**Both models: 0 of 20 personal values leaked, 0 of 24 ordinary words redacted.**
+
+### How it got here
+
+Every round: run on the dev set, read the actual misses and false alarms (`--errors`), fix
+the cause, re-run. Dev leak rate (2,000 texts):
+
+| Step | Dev leak rate |
+|---|---:|
+| Rules + original GLiNER, first version | 15.6% |
+| Rule fixes: French phone formats via libphonenumber, cards vs. IMEIs vs. phones, document codes, French dates | 13.2% |
+| Fine-tuned GLiNER on 2k ai4privacy rows (3 min) | 7.3% |
+| Fine-tuned on 30k rows (38 min on an RTX 4060) | 5.7% |
+| Card and phone fixes from the fine-tuned model's errors | 5.2% (8.8% with strict dates of birth) |
+
+- **More data has diminishing returns:** 2k rows bring most of the gain, 28k more bring 1.6 points.
+- **The threshold doesn't matter for the fine-tuned model.** A sweep from 0.1 to 0.7 moves the dev
+  leak rate between 8.6% and 9.3% only: the model is either confident or silent. veil uses 0.2.
+- **Dev (8.8%) and test (9.3%) agree**, so tuning on dev didn't overfit.
+
+### Evaluation protocol
 
 | Set | Source | Size | Used for |
 |---|---|---:|---|
 | dev | ai4privacy `train` split | 2,000 | error analysis, rules, thresholds |
-| test | ai4privacy `validation` split | 5,000 | final numbers only |
+| training | ai4privacy `train` split, dev rows excluded | 30,000 | fine-tuning only |
+| test | ai4privacy `validation` split | 5,000 | the numbers above, run once |
 
-The test set automatically excludes the 500 validation rows used during early development.
-
-```bash
-uv run python -m veil.eval --dataset ai4privacy --ner                     # dev
-uv run python -m veil.eval --dataset ai4privacy --sweep 0.1,0.2,0.3,0.4,0.5,0.6   # pick thresholds on dev
-uv run python -m veil.eval --dataset ai4privacy --split test --ner --thresholds ...  # report once
-```
-
-**External benchmark** on [ai4privacy/pii-masking-400k](https://huggingface.co/datasets/ai4privacy/pii-masking-400k)
-(text we didn't write, with many PII types and messy formats):
+The test set also excludes the 500 validation rows used in early development.
 
 ```bash
-uv sync --extra ner --extra bench
-uv run python -m veil.eval --dataset ai4privacy --ner --n 500 --lang en,fr
+uv sync --extra ner --extra phone --extra bench
+uv run python -m veil.eval --dataset ai4privacy --ner --phonelib --dob-context              # dev
+uv run python -m veil.eval --dataset ai4privacy --ner --phonelib --dob-context --errors 20  # read the mistakes
+uv run python -m veil.eval --dataset ai4privacy --split test --ner --phonelib --dob-context # report once
+uv run python examples/real_text_check.py                                                  # real-text check
 ```
 
-**Development results** (the 500 EN/FR validation examples used *while* building veil, so
-these are optimistic: every fix below was made by looking at them. Held-out test numbers to come):
+`uv run python -m veil.eval` without `--dataset` runs a fast synthetic regression suite
+(300 EN/FR/TN sentences with hard negatives: invalid IBANs, order numbers, versions, city
+and brand names). It runs in CI.
 
-| Type | Precision | Recall (95% CI) | F1 | Support |
-|---|---:|---:|---:|---:|
-| ADDRESS | 0.76 | 0.85 (0.75-0.92) | 0.81 | 68 |
-| CREDIT_CARD | 0.86 | 0.80 (0.63-0.90) | 0.83 | 30 |
-| DATE_OF_BIRTH | 1.00 | 0.57 (0.44-0.68) | 0.72 | 60 |
-| EMAIL | 1.00 | 1.00 (0.96-1.00) | 1.00 | 92 |
-| PERSON | 0.78 | 0.93 (0.89-0.96) | 0.85 | 263 |
-| PHONE | 0.98 | 0.67 (0.56-0.76) | 0.79 | 78 |
-| USERNAME | 0.98 | 0.58 (0.48-0.68) | 0.73 | 96 |
-| **All** | **0.86** | **0.82** | **0.84** | **687** |
+Dataset by [AI4Privacy](https://huggingface.co/ai4privacy), used for non-commercial evaluation
+under its license. It's streamed at run time, never redistributed.
 
-Leak rate (PII not covered at all): **16.2%**. Speed: ~115 ms per example.
-
-**How it got here.** Each round: run the benchmark, read the actual misses and false alarms
-(`--errors`), fix the cause, re-run on the same sample.
-
-| Round | What the errors showed | Effect |
-|---|---|---|
-| 1 | Accented emails, IMEIs mistaken for cards, real cards failing Luhn next to "carte de crédit", odd phone formats, browser versions read as IPs, "je"/"Male" tagged as names | F1 0.77 → 0.86, leaks 21.4% → 12.2% (7 types) |
-| 2 | Added usernames and dates of birth (scope grew to 687 values, so F1 reset to 0.79) | new types in the score |
-| 3 | The model called `valer1967` a person and a "no digits in names" rule threw it away: relabel instead of drop | username recall 0.19 → 0.58 |
-| 4 | `né(e) le`, ISO timestamps, "telephone number 065…", "Hey" as a name | F1 0.84, leaks 16.2% |
-
-**Choosing GLiNER's threshold** (`--sweep 0.2,0.3,0.4,0.5,0.6,0.7 --plot ...`):
-
-![Threshold sweep](benchmarks/threshold_sweep.png)
-
-| Threshold | Precision | Recall | F1 | Leak rate | PERSON P / R |
-|---:|---:|---:|---:|---:|---:|
-| 0.20 | 0.807 | 0.836 | 0.821 | 14.1% | 0.71 / 0.96 |
-| **0.30 (default)** | **0.821** | **0.827** | **0.824** | **15.1%** | **0.73 / 0.95** |
-| 0.40 | 0.838 | 0.822 | 0.830 | 15.6% | 0.76 / 0.94 |
-| 0.50 | 0.856 | 0.817 | 0.836 | 16.2% | 0.78 / 0.93 |
-| 0.60 | 0.869 | 0.809 | 0.838 | 16.9% | 0.80 / 0.93 |
-| 0.70 | 0.881 | 0.795 | 0.836 | 18.3% | 0.82 / 0.92 |
-
-- **F1 barely moves** (0.821 to 0.838), so "best F1" isn't a meaningful way to choose here.
-  Note the chart's axes are zoomed: the whole curve spans ~4 points of precision and recall.
-- What does move is the tradeoff: going from 0.7 to 0.2 lowers the leak rate by ~4 points
-  and costs ~7 points of precision.
-- **veil uses 0.3:** a privacy tool should prefer an extra redaction over a leaked name, but 0.2
-  sits at the edge of the tested range, and choosing an endpoint is risky.
-- Differences of 1-2 points between neighbouring thresholds are within sampling noise at
-  687 values. Only the overall trend is reliable.
-- The threshold is **not the lever for the remaining ~15% of leaks**: even at 0.2 they stay above
-  14%. Those come from pattern gaps (usernames, dates of birth, phone formats), not from the cut-off.
-
-**Design choices visible in the numbers:**
-- Dates of birth are redacted only when the text says so ("DOB", "né le", "born"). Redacting every
-  date would break answers ("due 21/11/2026"), so precision is 1.00 and recall is the price.
-- Cards must pass Luhn *or* sit next to card words. Random digit strings with neither are kept visible.
-- Part of round 1's gain comes from scoring lone building numbers ("bâtiment 2") separately, since no
-  detector can know a bare "2" is personal data.
-- Some false alarms are missing labels in the dataset (an IBAN written as "the IBAN GB33…" has no
-  IBAN label; "Hi Rebecca" has no PERSON label), so precision is a lower bound.
-
-PII types veil doesn't target yet (passwords, ID numbers, dates of birth...) are reported
-separately instead of being silently dropped. Dataset by [AI4Privacy](https://huggingface.co/ai4privacy),
-used for non-commercial evaluation under its license. It's streamed at run time, never redistributed.
-
-## Fine-tuning GLiNER (experimental)
+## Fine-tuning GLiNER
 
 `python -m veil.train` fine-tunes GLiNER on ai4privacy's `train` split for the five types veil asks
-the model for (person, street address, username, date of birth, phone number). The dev rows are
-excluded from training and the test split is never read, so dev/test numbers stay honest.
+the model for (person, street address, username, date of birth, phone number). Dev rows are
+excluded from training and the test split is never read.
 
 ```bash
 uv sync --extra train --extra bench
 uv run python -m veil.train --dry-run          # data stats only
-uv run python -m veil.train                    # 30k examples, 1 epoch, fits an 8GB GPU
-uv run python -m veil.eval --dataset ai4privacy --ner --ner-model models/veil-gliner-ft
+uv run python -m veil.train                    # 30k examples, 1 epoch, ~40 min on an 8GB GPU
+uv run python -m veil.eval --dataset ai4privacy --ner --ner-model models/veil-gliner-ft --threshold 0.2 --phonelib --dob-context
+VEIL_NER_MODEL=models/veil-gliner-ft VEIL_NER_THRESHOLD=0.2 uv run veil-proxy
 ```
 
-The fine-tuned weights are a derivative of the ai4privacy dataset, whose license requires
-permission for derivative works, so they stay local (`models/` is git-ignored). The code and
-results are published, not the weights.
+**The fine-tuned weights aren't published.** They're a derivative of the ai4privacy dataset,
+whose license requires permission for derivative works. veil ships with the original GLiNER;
+the training script lets you build the better model yourself.
 
 ## What it detects
 
@@ -206,14 +192,22 @@ results are published, not the weights.
 |---|---|---|
 | Email | pattern | — |
 | IBAN | pattern | ISO 13616 mod-97 checksum |
-| Credit card | pattern | Luhn checksum |
-| Phone | FR, TN, and international `+XX` formats | digit-count check |
+| Credit card | pattern | Luhn checksum, or card/payment words nearby |
+| Phone | patterns + libphonenumber (FR, US, GB; add TN and others) + GLiNER | real numbering plans; dates, IPs and document codes excluded |
 | IPv4 | pattern | real address validation, ignores `version 1.2.3.4` |
-| Person name | GLiNER (optional) | confidence threshold |
-| Street address | GLiNER (optional) | confidence threshold |
+| Person name | GLiNER | confidence threshold, pronouns and titles filtered |
+| Street address | GLiNER | confidence threshold |
+| Username | GLiNER | handle-shape check |
+| Date of birth | pattern + GLiNER | only next to birth words ("born", "DOB", "né le") |
 
 ## Known limitations
 
+- **About 6% of personal data still gets through** on the benchmark (estimated; 9.3% measured). Don't treat veil as the only safeguard.
+- **Credit cards:** 22% missed on the test set.
+- **Cities, postcodes and ID numbers aren't targeted.** The fine-tuned model also caught fewer
+  cities and postcodes than the original (13% vs 25%, 6% vs 49%), because it learned the dataset's
+  narrow idea of an address.
+- **Dates of birth without context are kept visible** by design (see the audit above).
 - Partial names: "Sarah Martin" and later "Sarah" alone get different placeholders.
 - Streamed **tool-call arguments** are not restored yet (non-streamed ones are).
 - Small local models sometimes paraphrase placeholders away. Restore can't bring back what the model didn't write.
@@ -233,6 +227,7 @@ results are published, not the weights.
 - [x] v0.1: core engine, pattern detectors, vault, redact/restore
 - [x] v0.2: OpenAI-compatible proxy (FastAPI), PII-free logs, Docker
 - [x] v0.3: name/address detection (GLiNER), streaming, evaluation benchmark
+- [x] fine-tuning pipeline, held-out test results
 - [ ] v0.4: LangChain integration, MCP server
 
 ## Development

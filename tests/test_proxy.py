@@ -162,3 +162,12 @@ def test_models_and_health():
     with make_client(FakeUpstream()) as client:
         assert client.get("/health").json()["status"] == "ok"
         assert client.get("/v1/models").json()["data"][0]["id"] == "llama3.2"
+
+
+def test_proxy_runs_the_benchmarked_phone_detector():
+    # The published numbers use libphonenumber; the proxy must run the same detectors.
+    with TestClient(create_app(Settings(upstream_url="http://upstream/v1"))) as client:
+        assert "LibPhoneDetector" in client.get("/health").json()["detectors"]
+    plain = Settings(upstream_url="http://upstream/v1", phone_regions="")
+    with TestClient(create_app(plain)) as client:
+        assert "LibPhoneDetector" not in client.get("/health").json()["detectors"]

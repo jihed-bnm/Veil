@@ -64,6 +64,11 @@ def create_app(
     settings = settings or Settings.from_env()
     if veil is None:
         detectors = default_detectors()
+        regions = tuple(r.strip().upper() for r in settings.phone_regions.split(",") if r.strip())
+        if regions:
+            from veil.detectors.phonelib import LibPhoneDetector
+
+            detectors.append(LibPhoneDetector(regions))
         if settings.ner:
             detectors.append(
                 GlinerDetector(

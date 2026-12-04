@@ -10,6 +10,8 @@ VEIL_NER_THRESHOLD     confidence cut-off, 0-1 (default 0.3, chosen by benchmark
 VEIL_NER_THRESHOLDS    per-type cut-offs overriding the default, e.g. PERSON=0.4,ADDRESS=0.3
 VEIL_NER_DEVICE        auto (GPU if available) / cuda / cpu
 VEIL_DOB_CONTEXT       1 (default) = the model's dates of birth need birth words nearby
+VEIL_PHONE_REGIONS     libphonenumber regions for local-format numbers (default FR,US,GB;
+                       add TN for Tunisian numbers). Empty = regex phone detector only
 """
 
 from __future__ import annotations
@@ -29,6 +31,7 @@ class Settings:
     ner_device: str = "auto"
     ner_thresholds: str = ""
     dob_needs_context: bool = True
+    phone_regions: str = "FR,US,GB"
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -42,4 +45,5 @@ class Settings:
             ner_device=os.getenv("VEIL_NER_DEVICE", cls.ner_device),
             ner_thresholds=os.getenv("VEIL_NER_THRESHOLDS", cls.ner_thresholds),
             dob_needs_context=os.getenv("VEIL_DOB_CONTEXT", "1").lower() in {"1", "true", "yes"},
+            phone_regions=os.getenv("VEIL_PHONE_REGIONS", cls.phone_regions),
         )
