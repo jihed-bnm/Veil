@@ -21,10 +21,8 @@ environment variables as the proxy (VEIL_NER=1 for names and addresses).
 from __future__ import annotations
 
 import argparse
-import contextlib
 import functools
 import re
-import sys
 from collections import Counter
 from pathlib import Path
 
@@ -57,6 +55,12 @@ class VeilTools:
         self.veil = veil
         self.sessions: dict[str, Vault] = {}
 
+    def _redact(self, text: str, session: str) -> str:
+        # The first call loads the NER model (10-30 s). Nothing is loaded at startup, so
+        # the client's handshake is answered at once. Stray library prints during loading
+        # can't corrupt the protocol: the MCP SDK diverts fd 1 to stderr while serving.
+        return self.veil.redact(text, self._vault(session)).text
+
     def _vault(self, session: str) -> Vault:
         return self.sessions.setdefault(session or "default", Vault())
 
@@ -75,25 +79,25 @@ class VeilTools:
         if file.stat().st_size > MAX_BYTES:
             raise ValueError(f"{path} is larger than {MAX_BYTES // 1_000_000} MB")
         text = file.read_text(encoding="utf-8", errors="replace")
-        return self.veil.redact(text, self._vault(session)).text
+        return self._redact(text, session)
 
     def redact_text(self, text: str, session: str = "default") -> str:
         """Replace personal data in text, e.g. before passing it to another tool or service."""
-        return self.veil.redact(text, self._vault(session)).text
+        return self._redact(text, session)
 
     def write_file_restored(
-        self, path: str, text: str, session: str = "default", overwrite: bool = False
+        self, path: str, content: str, session: str = "default", overwrite: bool = False
     ) -> str:
-        """Write text to a file with the real values put back in place of the placeholders."""
+        """Write content to a file with the real values put back in place of the placeholders."""
         file = self._path(path)
         if file.exists() and not overwrite:
             raise FileExistsError(f"{path} exists. Pass overwrite=true to replace it.")
         vault = self._vault(session)
-        known = [m for m in _PLACEHOLDER.findall(text) if vault.original(f"<{m[0]}_{m[1]}>")]
+        known = [m for m in _PLACEHOLDER.findall(content) if vault.original(f"<{m[0]}_{m[1]}>")]
         file.parent.mkdir(parents=True, exist_ok=True)
-        file.write_text(self.veil.restore(text, vault), encoding="utf-8")
+        file.write_text(self.veil.restore(content, vault), encoding="utf-8")
         # Report counts only: the values must not come back into the agent's context.
-        return f"Wrote {file.name} ({len(text)} characters), restored {len(known)} placeholders."
+        return f"Wrote {file.name} ({len(content)} characters), restored {len(known)} placeholders."
 
     def list_placeholders(self, session: str = "default") -> str:
         """Which placeholders exist in a session, by type. Never returns the values."""
@@ -144,13 +148,9 @@ def main() -> None:
     )
     args = parser.parse_args()
     tools = VeilTools(Path(args.root))
-    # Load the NER model before the first call. stdout carries the MCP protocol, so any
-    # library chatter during loading goes to stderr instead.
-    with contextlib.redirect_stdout(sys.stderr):
-        for detector in tools.veil.detectors:
-            load = getattr(detector, "load", None)
-            if callable(load):
-                load()
+    # Don't load models or redirect stdout here: the SDK claims stdout for the protocol
+    # when serving starts, and anything that swaps sys.stdout before then sends the
+    # protocol itself to stderr (the client then times out waiting for the handshake).
     build_server(tools).run("stdio")
 
 

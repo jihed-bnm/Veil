@@ -6,6 +6,13 @@ Use it as a Python library, an OpenAI-compatible proxy, a LangChain chat model, 
 server for Claude and other agents. Measured on 5,000 held-out texts: 0.92 F1, about 6%
 of personal values missed ([results](#results)).
 
+![veil as an MCP server: Claude answers three customer emails without seeing any personal data](docs/demo.gif)
+
+*Claude Code answering customer emails through veil's MCP server. Claude only receives
+placeholders; the real names, emails and address only exist in the file on disk. Replay of a
+real session: the text comes from its tool calls and output file, redrawn by
+[`docs/make_gif.py`](docs/make_gif.py).*
+
 ```python
 from veil import Veil
 

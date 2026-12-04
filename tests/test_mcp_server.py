@@ -77,4 +77,46 @@ def test_errors_reach_the_agent_with_a_reason(tools):
     server = build_server(tools)
     # In-process, call_tool raises; over stdio the agent gets this message as an error result.
     with pytest.raises(Exception, match="overwrite=true"):
-        asyncio.run(server.call_tool("write_file_restored", {"path": "customer.txt", "text": "x"}))
+        asyncio.run(
+            server.call_tool("write_file_restored", {"path": "customer.txt", "content": "x"})
+        )
+
+
+NOISY_SERVER = """
+import sys
+from veil import mcp_server
+from veil.engine import Veil
+
+class Noisy:
+    name, priority = "noisy", 10
+
+    def detect(self, text):
+        print("library chatter on stdout")  # like torch / transformers sometimes do
+        return []
+
+original = mcp_server.VeilTools.__init__
+mcp_server.VeilTools.__init__ = lambda self, root, veil=None: original(self, root, Veil([Noisy()]))
+sys.argv = ["veil-mcp", "--root", sys.argv[1]]
+mcp_server.main()
+"""
+
+
+def test_real_stdio_server_answers_even_when_libraries_print(tmp_path):
+    # Regression: the handshake once went to stderr (a stdout redirect hijacked the
+    # protocol channel) and every client timed out after 30 s.
+    pytest.importorskip("mcp")
+    import sys
+
+    from mcp import ClientSession, StdioServerParameters, stdio_client
+
+    script = tmp_path / "noisy_server.py"
+    script.write_text(NOISY_SERVER)
+
+    async def run() -> str:
+        params = StdioServerParameters(command=sys.executable, args=[str(script), str(tmp_path)])
+        async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
+            await asyncio.wait_for(session.initialize(), 15)
+            result = await asyncio.wait_for(session.call_tool("redact_text", {"text": "hi"}), 15)
+            return result.content[0].text
+
+    assert asyncio.run(run()) == "hi"
