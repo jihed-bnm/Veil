@@ -15,6 +15,7 @@ Install with:  pip install "veil[phone]"
 from __future__ import annotations
 
 import ipaddress
+import re
 
 from veil.detectors.base import Detector
 from veil.entities import Span
@@ -31,6 +32,17 @@ def _is_ip(value: str) -> bool:
     except ValueError:
         return False
     return True
+
+
+# Dates parse as valid numbers in some regions: "2026-12-18" is a valid Tunisian number.
+_DATE = re.compile(
+    r"\d{4}[-/.]\d{1,2}[-/.]\d{1,2}"  # 2026-12-18
+    r"|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}"  # 18/12/2026, 18-12-26, 18.12.2026
+)
+
+
+def _is_date(value: str) -> bool:
+    return bool(_DATE.fullmatch(value.strip()))
 
 
 def _inside_code(text: str, start: int) -> bool:
@@ -59,6 +71,8 @@ class LibPhoneDetector(Detector):
                 span = Span(match.start, match.end, self.label, match.raw_string, 1.0, self.name)
                 if _is_ip(match.raw_string):
                     continue  # "40.57.159.180" parses as a valid number in some regions
+                if _is_date(match.raw_string):
+                    continue  # "2026-12-18" is a date, even where it dials
                 if _inside_code(text, match.start):
                     continue  # "FILE-201206-7494" is a document code, not a US number
                 if not any(span.overlaps(s) for s in spans):

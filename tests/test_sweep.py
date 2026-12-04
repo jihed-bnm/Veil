@@ -88,3 +88,15 @@ def test_latency_percentiles():
     values = [float(v) for v in range(1, 101)]
     assert percentile(values, 50) == 50 and percentile(values, 95) == 95
     assert "p95 95.0 ms" in latency_summary(values)
+
+
+def test_sweep_uses_the_given_rule_detectors():
+    # The benchmark adds libphonenumber with --phonelib; the sweep must fuse with the same
+    # rules, or its threshold picks won't match what the benchmark and proxy actually run.
+    def fake():
+        return GlinerDetector(model=ScoredFake(ENTITIES))
+
+    with_rules, _ = sweep(EXAMPLES, [0.5], ner=fake())
+    no_rules, _ = sweep(EXAMPLES, [0.5], ner=fake(), patterns=[])
+    assert with_rules[0].report.per_label["EMAIL"].recall == 1.0  # the email regex ran
+    assert no_rules[0].report.per_label["EMAIL"].recall == 0.0  # it didn't

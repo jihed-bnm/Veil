@@ -16,3 +16,7 @@ wheels/
 
 # Fine-tuned weights: derivative of ai4privacy, not redistributable without their license
 models/
+
+# Audit sheets quote ai4privacy rows: the license forbids redistributing them
+audit*.txt
+audit*.md

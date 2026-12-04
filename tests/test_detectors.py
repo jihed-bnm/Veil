@@ -291,3 +291,20 @@ def test_emergency_numbers_and_plus_prefixed_numbers_are_not_cards():
     assert values(det, "appelez au numéro d'urgence : 326138468084376. ") == []
     assert values(det, "contact : +381 517 982 2251. Impact") == []
     assert values(det, "reach the advisor at 448466402186327.") == []
+
+
+@pytest.mark.parametrize("date", ["2026-12-18", "18/12/2026", "18-12-26", "18.12.2026"])
+def test_libphone_never_takes_a_date_for_a_phone(date):
+    pytest.importorskip("phonenumbers")
+    from veil.detectors.phonelib import LibPhoneDetector
+
+    det = LibPhoneDetector(("FR", "US", "GB", "TN"))
+    assert det.detect(f"the meeting is on {date} at 14:00") == []
+
+
+def test_libphone_still_finds_tunisian_numbers():
+    pytest.importorskip("phonenumbers")
+    from veil.detectors.phonelib import LibPhoneDetector
+
+    spans = LibPhoneDetector(("TN",)).detect("joignable au +216 98 765 432 ou par mail")
+    assert [s.value for s in spans] == ["+216 98 765 432"]

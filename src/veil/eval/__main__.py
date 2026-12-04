@@ -122,9 +122,14 @@ def main() -> None:
 
         thresholds = [float(t) for t in args.sweep.split(",")]
         print("Loading NER model and running it once at the lowest threshold...")
-        ner = GlinerDetector(args.ner_model, device=args.device)
-        points, latencies = sw.sweep(examples, thresholds, ner=ner)
-        print(f"\n### veil threshold sweep\n\n_Data: {source}_\n")
+        ner = GlinerDetector(args.ner_model, device=args.device, dob_needs_context=args.dob_context)
+        # Same rule detectors as the benchmark (--phonelib), so the picks transfer.
+        args.ner = False
+        patterns, name = build_detectors(args)
+        points, latencies = sw.sweep(examples, thresholds, ner=ner, patterns=patterns)
+        dob = ", DOB needs context" if args.dob_context else ""
+        print(f"\n### veil threshold sweep: {name} + GLiNER {args.ner_model}{dob}")
+        print(f"\n_Data: {source}_\n")
         print(sw.to_markdown(points))
         print(f"\n_Detection speed: {latency_summary(latencies)}._")
         print("\n### Recommended per-type thresholds\n")

@@ -24,7 +24,9 @@ from veil.entities import Span
 from veil.eval.dataset import Example
 from veil.eval.scorer import Report, score
 
-FOCUS = ("PERSON", "ADDRESS", "USERNAME")  # the labels the threshold actually affects
+# The labels the threshold actually affects: everything the model can emit. The
+# fine-tuned model also predicts phones and dates of birth, so those are tuned too.
+FOCUS = ("PERSON", "ADDRESS", "USERNAME", "PHONE", "DATE_OF_BIRTH")
 
 
 @dataclass
@@ -34,10 +36,18 @@ class SweepPoint:
 
 
 def sweep(
-    examples: list[Example], thresholds: list[float], ner: GlinerDetector | None = None
+    examples: list[Example],
+    thresholds: list[float],
+    ner: GlinerDetector | None = None,
+    patterns: list | None = None,
 ) -> tuple[list[SweepPoint], list[float]]:
+    """`patterns`: the rule detectors to fuse with (default: the built-in set).
+
+    Pass the same ones the benchmark uses (e.g. with libphonenumber), or the tuned
+    thresholds won't match what the benchmark and proxy actually run.
+    """
     thresholds = sorted(thresholds)
-    patterns = default_detectors()
+    patterns = default_detectors() if patterns is None else patterns
     ner = ner or GlinerDetector()
     ner.threshold, ner.thresholds = thresholds[0], {}  # one run at the lowest cut-off
     ner.load()
@@ -151,7 +161,9 @@ def plot(points: list[SweepPoint], path: str) -> None:
     ax1.grid(alpha=0.3)
 
     xs = [p.threshold for p in points]
-    for name, color in zip(FOCUS, ("#2a6fdb", "#e07b39", "#3a9e5f"), strict=True):
+    for name, color in zip(
+        FOCUS, ("#2a6fdb", "#e07b39", "#3a9e5f", "#8e44ad", "#c0392b"), strict=True
+    ):
         if not any(name in p.report.per_label for p in points):
             continue  # type absent from this data: don't draw a fake flat line at 0
         f1 = [p.report.per_label[name].f1 if name in p.report.per_label else 0 for p in points]
